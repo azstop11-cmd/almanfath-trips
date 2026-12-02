@@ -2176,24 +2176,47 @@
           </div>
 
           <!-- Active Sending Queue Banner (shown when sending is in progress) -->
-          <div id="bulk-wa-queue-banner" class="hidden p-3.5 bg-emerald-900 text-white flex flex-col sm:flex-row items-center justify-between gap-3">
-            <div class="flex items-center gap-3">
-              <div class="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center text-lg">
-                <i class="fa-brands fa-whatsapp text-emerald-300 animate-pulse"></i>
+          <div id="bulk-wa-queue-banner" class="hidden p-4 bg-gradient-to-l from-emerald-900 via-emerald-800 to-teal-900 text-white space-y-3 border-b border-emerald-700">
+            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5">
+                <div class="w-9 h-9 rounded-xl bg-emerald-500/25 border border-emerald-400/40 flex items-center justify-center text-lg shrink-0">
+                  <i class="fa-brands fa-whatsapp text-emerald-300"></i>
+                </div>
+                <div>
+                  <div id="bulk-wa-queue-status" class="font-black text-xs sm:text-sm">جاري الإرسال الجماعي...</div>
+                  <div id="bulk-wa-queue-substatus" class="text-[11px] text-emerald-200">اضغط إرسال داخل الواتساب ثم عد واضغط الزر الأخضر الكبير لفتح العميل التالي مباشرة (أو اضغط Enter)</div>
+                </div>
               </div>
-              <div>
-                <div id="bulk-wa-queue-status" class="font-black text-xs sm:text-sm">جاري الإرسال للعميل (1 من 38): ...</div>
-                <div class="text-[11px] text-emerald-200">تُفتح المحادثة جاهزة بالرسالة؛ اضغط إرسال في واتساب ثم اضغط (إرسال للتالي) أو انتظر التبديل التلقائي</div>
-              </div>
+              <span id="bulk-wa-queue-progress-badge" class="px-3 py-1 bg-white/15 border border-white/25 rounded-full text-xs font-black font-mono shrink-0">0 / 0</span>
             </div>
-            <div class="flex items-center gap-2 shrink-0">
-              <button type="button" onclick="sendNextInBulkWaQueue()" class="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black rounded-xl text-xs shadow transition flex items-center gap-1.5">
-                <span>إرسال للتالي الآن</span>
-                <i class="fa-solid fa-forward-step"></i>
+
+            <!-- Progress bar -->
+            <div class="w-full bg-emerald-950/60 h-2 rounded-full overflow-hidden">
+              <div id="bulk-wa-queue-progress-bar" class="bg-emerald-400 h-full rounded-full transition-all duration-300" style="width: 0%"></div>
+            </div>
+
+            <!-- Popup blocked alert (hidden unless browser blocks auto-popup) -->
+            <div id="bulk-wa-popup-warning" class="hidden p-2.5 bg-amber-500/20 border border-amber-300/60 rounded-xl text-amber-100 text-[11px] font-bold flex items-start gap-2">
+              <i class="fa-solid fa-triangle-exclamation text-amber-300 mt-0.5 text-sm"></i>
+              <span>قام المتصفح بحظر فتح نافذة الواتساب التلقائية للعميل التالي. لا تقلق! اضغط على الزر الأخضر الكبير أدناه لفتح محادثة كل عميل فوراً بدون حظر، أو اسمح بالنوافذ المنبثقة (Pop-ups) لهذا الموقع.</span>
+            </div>
+
+            <!-- Big Action Controls -->
+            <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 pt-1">
+              <button type="button" id="btn-bulk-wa-next-main" onclick="sendNextInBulkWaQueue(true)"
+                class="flex-1 py-3 px-4 bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black rounded-xl text-xs sm:text-sm shadow-lg transition flex items-center justify-center gap-2">
+                <i class="fa-brands fa-whatsapp text-lg"></i>
+                <span id="btn-bulk-wa-next-label">إرسال للعميل التالي الآن</span>
+                <i class="fa-solid fa-arrow-left"></i>
               </button>
-              <button type="button" onclick="stopBulkWaQueue()" class="px-3 py-2 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl text-xs transition">
-                إيقاف
-              </button>
+              <div class="flex items-center gap-2 justify-end">
+                <button type="button" onclick="skipCurrentInBulkWaQueue()" class="px-3 py-2.5 bg-white/15 hover:bg-white/25 text-white font-bold rounded-xl text-xs transition" title="تخطي هذا العميل والانتقال للذي بعده">
+                  تخطي
+                </button>
+                <button type="button" onclick="stopBulkWaQueue()" class="px-3 py-2.5 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl text-xs transition">
+                  إيقاف
+                </button>
+              </div>
             </div>
           </div>
 
@@ -2201,23 +2224,38 @@
           </div>
         </div>
 
-        <!-- Row 4: Auto-Send Interval & Start Action -->
-        <div class="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 border-t border-slate-100">
-          <div class="flex items-center gap-2 text-xs text-slate-600 font-bold">
-            <span>طريقة الإرسال الجماعي:</span>
-            <select id="bulk-wa-mode-select" class="p-1.5 bg-slate-100 border border-slate-300 rounded-lg text-xs font-bold text-slate-800">
-              <option value="auto_4">تلقائي متتابع (كل 4 ثوانٍ ينتقل للعميل التالي)</option>
-              <option value="auto_6">تلقائي متتابع (كل 6 ثوانٍ ينتقل للعميل التالي)</option>
-              <option value="manual">يدوي سريع بضغطة زر (إرسال للتالي ⏭️)</option>
-            </select>
+        <!-- Row 4: Sending Mode, Platform & Start Action -->
+        <div class="space-y-3 pt-2 border-t border-slate-100">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+            <div class="flex flex-col gap-1">
+              <label class="font-bold text-slate-600">طريقة الإرسال الجماعي:</label>
+              <select id="bulk-wa-mode-select" class="p-2 bg-slate-100 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500">
+                <option value="guided" selected>الوضع السريع المضمون (ضغطة لكل عميل — يعمل 100% على الجوال والكمبيوتر)</option>
+                <option value="auto_5">تلقائي متتابع كل 5 ثوانٍ (للكمبيوتر بعد السماح بالنوافذ المنبثقة)</option>
+                <option value="auto_8">تلقائي متتابع كل 8 ثوانٍ (للكمبيوتر بعد السماح بالنوافذ المنبثقة)</option>
+              </select>
+            </div>
+            <div class="flex flex-col gap-1">
+              <label class="font-bold text-slate-600">فتح الرسائل عبر:</label>
+              <select id="bulk-wa-target-select" class="p-2 bg-slate-100 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500">
+                <option value="app" selected>تطبيق الواتساب (مناسب للجوال والكمبيوتر)</option>
+                <option value="web">واتساب ويب المباشر (أسرع للكمبيوتر — يفتح المحادثة فوراً)</option>
+              </select>
+            </div>
           </div>
 
-          <div class="flex items-center gap-2 w-full sm:w-auto justify-end">
-            <button type="button" onclick="closeBulkWhatsAppModal()" class="px-4 py-2.5 text-slate-600 hover:bg-slate-100 rounded-xl font-bold">إغلاق</button>
-            <button type="button" id="btn-start-bulk-wa" onclick="startBulkWhatsAppQueue()" class="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl shadow-lg shadow-emerald-600/20 transition flex items-center gap-2">
-              <i class="fa-brands fa-whatsapp text-base"></i>
-              <span>بدء الإرسال الجماعي للمحددين الآن</span>
-            </button>
+          <div class="flex items-center justify-between gap-2 pt-1">
+            <span class="text-[11px] text-slate-500 font-semibold hidden sm:inline">
+              <i class="fa-solid fa-circle-info text-emerald-600 ml-1"></i>
+              الوضع السريع المضمون يضمن وصول الرسالة لجميع العملاء دون حظر من المتصفح
+            </span>
+            <div class="flex items-center gap-2 w-full sm:w-auto justify-end">
+              <button type="button" onclick="closeBulkWhatsAppModal()" class="px-4 py-2.5 text-slate-600 hover:bg-slate-100 rounded-xl font-bold">إغلاق</button>
+              <button type="button" id="btn-start-bulk-wa" onclick="startBulkWhatsAppQueue()" class="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl shadow-lg shadow-emerald-600/20 transition flex items-center gap-2">
+                <i class="fa-brands fa-whatsapp text-base"></i>
+                <span>بدء الإرسال الجماعي للمحددين الآن</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -2229,6 +2267,6 @@
   <div id="toast-container" class="no-print fixed bottom-5 left-5 z-50 space-y-2 pointer-events-none"></div>
 
   <!-- App Script -->
-  <script src="/static/app.js?v=20261119_v15_wa_7_formulas"></script>
+  <script src="/static/app.js?v=20261202_v16_bulk_wa_fix"></script>
 </body>
 </html>

@@ -612,7 +612,10 @@ function populateTripSelectors() {
 
   const activeTrips = state.trips.filter(t => t.status === 'active' || !t.status);
 
+  const bulkModalOpen = document.getElementById('bulk-whatsapp-modal') && !document.getElementById('bulk-whatsapp-modal').classList.contains('hidden');
+
   selectors.forEach(selId => {
+    if (selId === 'bulk-wa-trip-select' && bulkModalOpen) return;
     const el = document.getElementById(selId);
     if (!el) return;
 
@@ -3353,6 +3356,9 @@ if (typeof document !== 'undefined') {
 
   window.addEventListener('focus', () => {
     handleQuietDataSync({ reason: 'window_focused' });
+    if (typeof onWindowReturnForBulkWa === 'function') {
+      onWindowReturnForBulkWa();
+    }
   });
 
   window.addEventListener('online', () => {
@@ -3367,6 +3373,7 @@ function isAnyModalOpen() {
     'trip-modal',
     'batch-status-modal',
     'whatsapp-modal',
+    'bulk-whatsapp-modal',
     'customer-card-modal',
     'import-step-2'
   ];
@@ -4155,16 +4162,40 @@ function copyWhatsAppModalText() {
   });
 }
 
+function normalizeWhatsAppPhone(rawPhone) {
+  if (!rawPhone) return '';
+  const arMap = {
+    '٠':'0','١':'1','٢':'2','٣':'3','٤':'4','٥':'5','٦':'6','٧':'7','٨':'8','٩':'9',
+    '۰':'0','۱':'1','۲':'2','۳':'3','۴':'4','۵':'5','۶':'6','۷':'7','۸':'8','۹':'9'
+  };
+  let digits = String(rawPhone).replace(/[٠-٩۰-۹]/g, d => arMap[d] || d).replace(/\D/g, '');
+  if (digits.startsWith('00966')) digits = digits.substring(2);
+  else if (digits.startsWith('05') && digits.length === 10) digits = '966' + digits.substring(1);
+  else if (digits.startsWith('5') && digits.length === 9) digits = '966' + digits;
+  else if (digits.startsWith('00')) digits = digits.substring(2);
+  return digits;
+}
+
+function buildWhatsAppUrl(waPhone, msgText, targetType = 'app') {
+  const encoded = encodeURIComponent(msgText || '');
+  if (targetType === 'web') {
+    return `https://web.whatsapp.com/send?phone=${waPhone}&text=${encoded}`;
+  }
+  return `https://api.whatsapp.com/send?phone=${waPhone}&text=${encoded}`;
+}
+
 function sendWhatsAppModalDirect() {
   if (!currentWaCustomer) return;
   const previewBox = document.getElementById('wa-modal-preview-text');
   const msgText = previewBox ? previewBox.value.trim() : '';
 
-  let waPhone = currentWaCustomer.phone.replace(/\D/g, '');
-  if (waPhone.startsWith('05')) waPhone = '966' + waPhone.substring(1);
-  else if (waPhone.startsWith('5')) waPhone = '966' + waPhone;
+  const waPhone = normalizeWhatsAppPhone(currentWaCustomer.phone);
+  if (!waPhone) {
+    showToast('رقم جوال العميل غير صالح', 'warning');
+    return;
+  }
 
-  const waLink = `https://wa.me/${waPhone}?text=${encodeURIComponent(msgText)}`;
+  const waLink = buildWhatsAppUrl(waPhone, msgText, 'app');
   window.open(waLink, '_blank');
   closeWhatsAppModal();
 }
@@ -4188,8 +4219,10 @@ function openBulkWhatsAppModalForTrip(tripId) {
 }
 
 function openBulkWhatsAppModal(sourceView = 'customers', explicitTripId = null) {
-  populateTripSelectors();
   stopBulkWaQueue();
+  const modal = document.getElementById('bulk-whatsapp-modal');
+  if (modal) modal.classList.add('hidden');
+  populateTripSelectors();
 
   const tripSel = document.getElementById('bulk-wa-trip-select');
   const pickupSel = document.getElementById('bulk-wa-pickup-select');
@@ -4218,7 +4251,6 @@ function openBulkWhatsAppModal(sourceView = 'customers', explicitTripId = null) 
   loadBulkWaFormulaIntoTextarea(bulkWaState.formulaIdx);
   onBulkWaFilterChange(sourceView === 'customers' && selectedCustomerIdsInTable.size > 0);
 
-  const modal = document.getElementById('bulk-whatsapp-modal');
   if (modal) modal.classList.remove('hidden');
 }
 
@@ -4335,14 +4367,21 @@ function renderBulkWaRecipientsList() {
     return;
   }
 
+  const nextQueueCust = (bulkWaState.queueActive && bulkWaState.queueIndex < bulkWaState.queueList.length)
+    ? bulkWaState.queueList[bulkWaState.queueIndex]
+    : null;
+
   list.forEach((c, idx) => {
     const isChecked = bulkWaState.selectedIds.has(c.id);
     const isSent = bulkWaState.sentIds.has(c.id);
-    const hasPhone = Boolean((c.phone || '').replace(/\D/g, ''));
+    const isNextUp = nextQueueCust && nextQueueCust.id === c.id;
+    const hasPhone = Boolean(normalizeWhatsAppPhone(c.phone));
 
     const row = document.createElement('div');
     row.id = `bulk-wa-row-${c.id}`;
-    row.className = `px-4 py-2.5 flex items-center justify-between gap-2 transition ${isSent ? 'bg-emerald-50/70' : 'hover:bg-slate-50'}`;
+    row.className = `px-4 py-2.5 flex items-center justify-between gap-2 transition ${
+      isNextUp ? 'bg-amber-50 border-r-4 border-amber-500' : (isSent ? 'bg-emerald-50/70' : 'hover:bg-slate-50')
+    }`;
     row.innerHTML = `
       <label class="flex items-center gap-3 cursor-pointer flex-1 min-w-0">
         <input type="checkbox" class="bulk-wa-cust-cb w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500"
@@ -4354,10 +4393,11 @@ function renderBulkWaRecipientsList() {
       </label>
 
       <div class="flex items-center gap-2 shrink-0">
-        ${isSent ? `<span class="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-full text-[10px] font-black flex items-center gap-1"><i class="fa-solid fa-check"></i> تم الإرسال</span>` : ''}
+        ${isNextUp ? `<span class="px-2 py-0.5 bg-amber-200 text-amber-950 rounded-full text-[10px] font-black">التالي ◀</span>` : ''}
+        ${isSent ? `<span class="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-full text-[10px] font-black flex items-center gap-1"><i class="fa-solid fa-check"></i> تم الفتح</span>` : ''}
         <button type="button" onclick="sendSingleInBulkWaModal(${c.id})" class="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 rounded-lg text-[11px] font-bold transition flex items-center gap-1" title="إرسال لهذا العميل الآن">
           <i class="fa-brands fa-whatsapp"></i>
-          <span>إرسال</span>
+          <span>${isSent ? 'إعادة إرسال' : 'إرسال'}</span>
         </button>
       </div>
     `;
@@ -4379,43 +4419,96 @@ function onBulkWaRecipientCheck(custId, isChecked) {
   renderBulkWaRecipientsList();
 }
 
-function openCustomerWhatsAppWindow(cust) {
+function openCustomerWhatsAppWindow(cust, isUserClick = true) {
   const tplBox = document.getElementById('bulk-wa-template-text');
   const rawTpl = tplBox ? tplBox.value.trim() : '';
   const msgText = formatCustomerWhatsAppMessage(rawTpl, cust);
 
-  let waPhone = (cust.phone || '').replace(/\D/g, '');
-  if (waPhone.startsWith('05')) waPhone = '966' + waPhone.substring(1);
-  else if (waPhone.startsWith('5')) waPhone = '966' + waPhone;
-
+  const waPhone = normalizeWhatsAppPhone(cust.phone);
   if (!waPhone) {
-    showToast(`العميل (${cust.full_name}) لا يملك رقم جوال مسجل`, 'warning');
-    return false;
+    showToast(`العميل (${cust.full_name}) لا يملك رقم جوال صالح`, 'warning');
+    return 'no_phone';
   }
 
-  const waLink = `https://wa.me/${waPhone}?text=${encodeURIComponent(msgText)}`;
-  window.open(waLink, 'manfath_wa_broadcast_win');
+  const targetType = document.getElementById('bulk-wa-target-select')?.value || 'app';
+  const waLink = buildWhatsAppUrl(waPhone, msgText, targetType);
+
+  const win = window.open(waLink, '_blank');
+  if (!win || win.closed || typeof win.closed === 'undefined') {
+    // Browser popup blocker blocked the window!
+    return 'blocked';
+  }
+
+  try { win.focus(); } catch (e) {}
   bulkWaState.sentIds.add(cust.id);
-  return true;
+  return 'opened';
 }
 
 function sendSingleInBulkWaModal(custId) {
   const cust = state.customers.find(c => c.id === custId);
   if (!cust) return;
-  openCustomerWhatsAppWindow(cust);
+  const result = openCustomerWhatsAppWindow(cust, true);
+  if (result === 'blocked') {
+    showToast('قام المتصفح بحظر النافذة المنبثقة. يرجى السماح بالنوافذ المنبثقة لهذا الموقع.', 'warning');
+  }
   renderBulkWaRecipientsList();
+  if (bulkWaState.queueActive) {
+    updateBulkWaQueueBanner();
+  }
+}
+
+function updateBulkWaQueueBanner() {
+  const totalNum = bulkWaState.queueList.length;
+  const doneNum = bulkWaState.queueIndex;
+  const remaining = Math.max(0, totalNum - doneNum);
+  const pct = totalNum > 0 ? Math.round((doneNum / totalNum) * 100) : 0;
+
+  const statusEl = document.getElementById('bulk-wa-queue-status');
+  const subEl = document.getElementById('bulk-wa-queue-substatus');
+  const badgeEl = document.getElementById('bulk-wa-queue-progress-badge');
+  const barEl = document.getElementById('bulk-wa-queue-progress-bar');
+  const nextBtn = document.getElementById('btn-bulk-wa-next-main');
+  const nextLabel = document.getElementById('btn-bulk-wa-next-label');
+
+  if (badgeEl) badgeEl.textContent = `${doneNum} / ${totalNum}`;
+  if (barEl) barEl.style.width = `${pct}%`;
+
+  if (doneNum >= totalNum) {
+    if (statusEl) statusEl.textContent = `✅ اكتمل الإرسال لجميع العملاء المحددين (${totalNum} من ${totalNum})`;
+    if (subEl) subEl.textContent = 'تم فتح محادثات جميع العملاء بنجاح.';
+    if (nextBtn) nextBtn.classList.add('hidden');
+    return;
+  }
+
+  const nextCust = bulkWaState.queueList[doneNum];
+  const prevCust = doneNum > 0 ? bulkWaState.queueList[doneNum - 1] : null;
+
+  if (statusEl) {
+    if (prevCust) {
+      statusEl.textContent = `تم فتح محادثة: ${prevCust.full_name} (${doneNum} من ${totalNum}) — متبقي ${remaining} عميل`;
+    } else {
+      statusEl.textContent = `جاهز للإرسال إلى ${totalNum} عميل`;
+    }
+  }
+  if (subEl) {
+    subEl.textContent = `اضغط (إرسال) داخل الواتساب ثم عد هنا واضغط الزر الأخضر الكبير لفتح العميل التالي فوراً (أو اضغط Enter)`;
+  }
+  if (nextBtn) nextBtn.classList.remove('hidden');
+  if (nextLabel && nextCust) {
+    nextLabel.textContent = `إرسال للتالي (${doneNum + 1} من ${totalNum}): ${nextCust.full_name} (مقعد ${nextCust.seat_number || '-'})`;
+  }
 }
 
 function startBulkWhatsAppQueue() {
   stopBulkWaQueue();
 
   const queue = bulkWaState.filteredList.filter(c => {
-    const hasPhone = Boolean((c.phone || '').replace(/\D/g, ''));
+    const hasPhone = Boolean(normalizeWhatsAppPhone(c.phone));
     return bulkWaState.selectedIds.has(c.id) && hasPhone;
   });
 
   if (queue.length === 0) {
-    showToast('يرجى تحديد عميل واحد على الأقل لديه رقم جوال', 'warning');
+    showToast('يرجى تحديد عميل واحد على الأقل لديه رقم جوال صالح', 'warning');
     return;
   }
 
@@ -4429,55 +4522,113 @@ function startBulkWhatsAppQueue() {
   bulkWaState.queueIndex = 0;
   bulkWaState.queueActive = true;
 
+  const popupWarn = document.getElementById('bulk-wa-popup-warning');
+  if (popupWarn) popupWarn.classList.add('hidden');
+
   const banner = document.getElementById('bulk-wa-queue-banner');
   if (banner) banner.classList.remove('hidden');
 
-  sendNextInBulkWaQueue();
+  const startBtn = document.getElementById('btn-start-bulk-wa');
+  if (startBtn) startBtn.classList.add('hidden');
+
+  sendNextInBulkWaQueue(true);
 }
 
-function sendNextInBulkWaQueue() {
+function sendNextInBulkWaQueue(isUserClick = true) {
   if (!bulkWaState.queueActive) return;
   if (bulkWaState.timerId) {
     clearTimeout(bulkWaState.timerId);
     bulkWaState.timerId = null;
   }
 
+  const popupWarn = document.getElementById('bulk-wa-popup-warning');
+
   if (bulkWaState.queueIndex >= bulkWaState.queueList.length) {
-    stopBulkWaQueue();
-    showToast(`اكتمل الإرسال الجماعي لجميع العملاء المحددين (${bulkWaState.queueList.length} عميل) بنجاح!`, 'success');
+    const totalNum = bulkWaState.queueList.length;
+    updateBulkWaQueueBanner();
+    showToast(`اكتمل الإرسال الجماعي لجميع العملاء المحددين (${totalNum} عميل) بنجاح!`, 'success');
+    setTimeout(() => stopBulkWaQueue(), 2000);
     return;
   }
 
   const currentCust = bulkWaState.queueList[bulkWaState.queueIndex];
-  const currentNum = bulkWaState.queueIndex + 1;
-  const totalNum = bulkWaState.queueList.length;
+  const result = openCustomerWhatsAppWindow(currentCust, isUserClick);
 
-  const statusEl = document.getElementById('bulk-wa-queue-status');
-  if (statusEl) {
-    statusEl.textContent = `جاري الإرسال للعميل (${currentNum} من ${totalNum}): ${currentCust.full_name} - مقعد ${currentCust.seat_number || '-'}`;
+  if (result === 'blocked') {
+    // Do NOT advance index or falsely mark as sent! Switch cleanly to manual tap mode and show warning.
+    if (popupWarn) popupWarn.classList.remove('hidden');
+    const modeSel = document.getElementById('bulk-wa-mode-select');
+    if (modeSel) modeSel.value = 'guided';
+    updateBulkWaQueueBanner();
+    renderBulkWaRecipientsList();
+    showToast('المتصفح منع الفتح التلقائي — اضغط الزر الأخضر الكبير لفتح العميل التالي مباشرة بدون حظر', 'warning');
+    return;
   }
 
-  openCustomerWhatsAppWindow(currentCust);
+  if (popupWarn) popupWarn.classList.add('hidden');
   bulkWaState.queueIndex++;
+  updateBulkWaQueueBanner();
   renderBulkWaRecipientsList();
 
   const rowEl = document.getElementById(`bulk-wa-row-${currentCust.id}`);
   if (rowEl) rowEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 
   if (bulkWaState.queueIndex < bulkWaState.queueList.length) {
-    const mode = document.getElementById('bulk-wa-mode-select')?.value || 'auto_4';
+    const mode = document.getElementById('bulk-wa-mode-select')?.value || 'guided';
     if (mode.startsWith('auto_')) {
-      const sec = parseInt(mode.split('_')[1], 10) || 4;
+      const sec = parseInt(mode.split('_')[1], 10) || 5;
       bulkWaState.timerId = setTimeout(() => {
-        sendNextInBulkWaQueue();
+        sendNextInBulkWaQueue(false);
       }, sec * 1000);
     }
   } else {
-    setTimeout(() => {
-      stopBulkWaQueue();
-      showToast(`اكتمل إرسال الرسائل لجميع العملاء المحددين (${totalNum} عميل)!`, 'success');
-    }, 1500);
+    const totalNum = bulkWaState.queueList.length;
+    showToast(`اكتمل فتح محادثات جميع العملاء المحددين (${totalNum} عميل) بنجاح!`, 'success');
+    setTimeout(() => stopBulkWaQueue(), 2500);
   }
+}
+
+function skipCurrentInBulkWaQueue() {
+  if (!bulkWaState.queueActive) return;
+  if (bulkWaState.timerId) {
+    clearTimeout(bulkWaState.timerId);
+    bulkWaState.timerId = null;
+  }
+  if (bulkWaState.queueIndex < bulkWaState.queueList.length) {
+    const skipped = bulkWaState.queueList[bulkWaState.queueIndex];
+    bulkWaState.queueIndex++;
+    showToast(`تم تخطي: ${skipped.full_name}`, 'info');
+    updateBulkWaQueueBanner();
+    renderBulkWaRecipientsList();
+    if (bulkWaState.queueIndex >= bulkWaState.queueList.length) {
+      stopBulkWaQueue();
+    }
+  }
+}
+
+function onWindowReturnForBulkWa() {
+  if (!bulkWaState.queueActive) return;
+  const modal = document.getElementById('bulk-whatsapp-modal');
+  if (!modal || modal.classList.contains('hidden')) return;
+  const nextBtn = document.getElementById('btn-bulk-wa-next-main');
+  if (nextBtn && !nextBtn.classList.contains('hidden')) {
+    nextBtn.focus();
+    nextBtn.classList.add('ring-4', 'ring-amber-300');
+    setTimeout(() => nextBtn.classList.remove('ring-4', 'ring-amber-300'), 900);
+  }
+}
+
+// Allow pressing Enter inside the Bulk WhatsApp modal to send to the next customer rapidly
+if (typeof document !== 'undefined') {
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || !bulkWaState.queueActive) return;
+    const modal = document.getElementById('bulk-whatsapp-modal');
+    if (!modal || modal.classList.contains('hidden')) return;
+    const tag = (document.activeElement?.tagName || '').toLowerCase();
+    if (tag === 'textarea' || tag === 'input' || tag === 'select') return;
+    e.preventDefault();
+    sendNextInBulkWaQueue(true);
+  });
 }
 
 function stopBulkWaQueue() {
@@ -4488,6 +4639,11 @@ function stopBulkWaQueue() {
   }
   const banner = document.getElementById('bulk-wa-queue-banner');
   if (banner) banner.classList.add('hidden');
+  const popupWarn = document.getElementById('bulk-wa-popup-warning');
+  if (popupWarn) popupWarn.classList.add('hidden');
+  const startBtn = document.getElementById('btn-start-bulk-wa');
+  if (startBtn) startBtn.classList.remove('hidden');
+  renderBulkWaRecipientsList();
 }
 
 function resetBulkWaSentStatus() {
