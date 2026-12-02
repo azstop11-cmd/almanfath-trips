@@ -5,3 +5,5 @@ openpyxl>=3.1.2
 python-multipart>=0.0.9
 pydantic>=2.6.0
 starlette>=0.36.0
+neonize>=0.12.4
+segno>=1.6.1

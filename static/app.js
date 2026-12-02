@@ -553,6 +553,9 @@ function navigate(viewName) {
   } else if (viewName === 'settings') {
     applySettingsToUI();
     loadBackupsList();
+    if (typeof refreshAutoWhatsAppStatus === 'function') {
+      refreshAutoWhatsAppStatus(true);
+    }
   }
 }
 
@@ -4084,6 +4087,12 @@ function openWhatsAppModal(customerId, formulaIdx) {
   renderWhatsAppModalFormulaButtons();
   updateWhatsAppModalPreview();
 
+  const autoBtn = document.getElementById('btn-wa-modal-auto-send');
+  if (autoBtn) {
+    autoBtn.classList.toggle('hidden', !waAutoState.connected);
+  }
+  refreshAutoWhatsAppStatus(false);
+
   const modal = document.getElementById('whatsapp-modal');
   if (modal) modal.classList.remove('hidden');
 }
@@ -4184,6 +4193,40 @@ function buildWhatsAppUrl(waPhone, msgText, targetType = 'app') {
   return `https://api.whatsapp.com/send?phone=${waPhone}&text=${encoded}`;
 }
 
+async function sendWhatsAppModalAutoDirect() {
+  if (!currentWaCustomer) return;
+  const previewBox = document.getElementById('wa-modal-preview-text');
+  const msgText = previewBox ? previewBox.value.trim() : '';
+  if (!msgText) {
+    showToast('يرجى كتابة نص الرسالة أولاً', 'warning');
+    return;
+  }
+
+  const btn = document.getElementById('btn-wa-modal-auto-send');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>جاري الإرسال تلقائياً...</span>';
+  }
+  try {
+    const res = await fetch(`${API_BASE}/whatsapp/send-single`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: currentWaCustomer.phone, message: msgText })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'فشل الإرسال التلقائي');
+    showToast(`تم إرسال الرسالة تلقائياً إلى (${currentWaCustomer.full_name}) بنجاح ✅`, 'success');
+    closeWhatsAppModal();
+  } catch (err) {
+    showToast(err.message || 'تعذر الإرسال التلقائي', 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = '<i class="fa-solid fa-bolt text-amber-300"></i><span>إرسال تلقائي مباشر الآن</span>';
+    }
+  }
+}
+
 function sendWhatsAppModalDirect() {
   if (!currentWaCustomer) return;
   const previewBox = document.getElementById('wa-modal-preview-text');
@@ -4198,6 +4241,429 @@ function sendWhatsAppModalDirect() {
   const waLink = buildWhatsAppUrl(waPhone, msgText, 'app');
   window.open(waLink, '_blank');
   closeWhatsAppModal();
+}
+
+// ==================== BUILT-IN FREE WHATSAPP AUTO-ENGINE (QR & SERVER BROADCAST) ==================== //
+
+let waAutoState = {
+  available: true,
+  status: 'disconnected',
+  connected: false,
+  connected_phone: '',
+  qr_svg: '',
+  pair_code: '',
+  last_error: '',
+  pollTimer: null,
+  jobPollTimer: null,
+  serverJobActive: false,
+  failedIds: new Set()
+};
+
+async function refreshAutoWhatsAppStatus(enablePolling = false) {
+  try {
+    const res = await fetch(`${API_BASE}/whatsapp/status`);
+    if (!res.ok) return;
+    const data = await res.json();
+    waAutoState.available = Boolean(data.available);
+    waAutoState.status = data.status || 'disconnected';
+    waAutoState.connected = Boolean(data.connected);
+    waAutoState.connected_phone = data.connected_phone || '';
+    waAutoState.qr_svg = data.qr_svg || '';
+    waAutoState.pair_code = data.pair_code || '';
+    waAutoState.last_error = data.last_error || '';
+
+    renderAutoWhatsAppUI(data);
+
+    // If a server bulk job is actively running, keep polling it!
+    if (data.job && data.job.active) {
+      syncServerJobToBulkModal(data.job);
+      startServerJobPolling();
+    }
+
+    // Continue polling while waiting for QR scan
+    const shouldKeepPolling = enablePolling || data.status === 'connecting' || data.status === 'qr_ready';
+    const settingsVisible = document.getElementById('view-settings') && !document.getElementById('view-settings').classList.contains('hidden');
+    const bulkModalVisible = document.getElementById('bulk-whatsapp-modal') && !document.getElementById('bulk-whatsapp-modal').classList.contains('hidden');
+
+    if (shouldKeepPolling && !data.connected && (settingsVisible || bulkModalVisible)) {
+      if (!waAutoState.pollTimer) {
+        waAutoState.pollTimer = setInterval(() => {
+          const sVis = document.getElementById('view-settings') && !document.getElementById('view-settings').classList.contains('hidden');
+          const bVis = document.getElementById('bulk-whatsapp-modal') && !document.getElementById('bulk-whatsapp-modal').classList.contains('hidden');
+          if (!sVis && !bVis) {
+            stopAutoWaStatusPolling();
+            return;
+          }
+          refreshAutoWhatsAppStatus(false);
+        }, 2500);
+      }
+    } else if (data.connected) {
+      stopAutoWaStatusPolling();
+    }
+  } catch (err) {
+    console.warn('Auto WA status check error:', err);
+  }
+}
+
+function stopAutoWaStatusPolling() {
+  if (waAutoState.pollTimer) {
+    clearInterval(waAutoState.pollTimer);
+    waAutoState.pollTimer = null;
+  }
+}
+
+function renderAutoWhatsAppUI(data) {
+  // 1. Update Settings Page Card
+  const pill = document.getElementById('wa-auto-status-pill');
+  const connBox = document.getElementById('wa-auto-connected-box');
+  const pairBox = document.getElementById('wa-auto-pairing-box');
+  const phoneEl = document.getElementById('wa-auto-connected-phone');
+  const qrArea = document.getElementById('wa-qr-display-area');
+  const pairCodeBox = document.getElementById('wa-pair-code-box');
+  const pairCodeVal = document.getElementById('wa-pair-code-value');
+  const errBox = document.getElementById('wa-auto-error-box');
+
+  if (pill) {
+    if (data.connected) {
+      pill.className = 'self-start sm:self-auto px-3 py-1.5 rounded-full text-xs font-black bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1.5 shrink-0';
+      pill.innerHTML = `<span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span><span>متصل وجاهز للإرسال التلقائي</span>`;
+    } else if (data.status === 'qr_ready') {
+      pill.className = 'self-start sm:self-auto px-3 py-1.5 rounded-full text-xs font-black bg-amber-100 text-amber-900 border border-amber-300 flex items-center gap-1.5 shrink-0';
+      pill.innerHTML = `<span class="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping"></span><span>بانتظار مسح رمز QR من الجوال...</span>`;
+    } else if (data.status === 'connecting') {
+      pill.className = 'self-start sm:self-auto px-3 py-1.5 rounded-full text-xs font-black bg-sky-100 text-sky-800 border border-sky-200 flex items-center gap-1.5 shrink-0';
+      pill.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-sky-600"></i><span>جاري الاتصال بواتساب...</span>`;
+    } else {
+      pill.className = 'self-start sm:self-auto px-3 py-1.5 rounded-full text-xs font-black bg-slate-200 text-slate-700 flex items-center gap-1.5 shrink-0';
+      pill.innerHTML = `<span class="w-2.5 h-2.5 rounded-full bg-slate-400"></span><span>غير مربوط حالياً</span>`;
+    }
+  }
+
+  if (connBox && pairBox) {
+    if (data.connected) {
+      connBox.classList.remove('hidden');
+      pairBox.classList.add('hidden');
+      if (phoneEl) phoneEl.textContent = data.connected_phone ? `+${data.connected_phone}` : 'متصل';
+    } else {
+      connBox.classList.add('hidden');
+      pairBox.classList.remove('hidden');
+    }
+  }
+
+  const qrImgHtml = data.qr_svg
+    ? `<img src="${data.qr_svg}" alt="WhatsApp QR Code" class="w-48 h-48 mx-auto rounded-xl border border-slate-200 shadow-sm bg-white p-1"><span class="text-[11px] font-bold text-emerald-700 mt-2 block">امسح الرمز الآن من واتساب جوالك (يتحدث تلقائياً ${data.qr_updated_at || ''})</span>`
+    : (data.status === 'connecting'
+      ? `<i class="fa-solid fa-spinner fa-spin text-3xl text-emerald-600 mb-2"></i><span class="text-xs font-bold text-slate-600">جاري توليد رمز QR من واتساب...</span>`
+      : `<i class="fa-solid fa-qrcode text-4xl text-slate-300 mb-2"></i><span class="text-xs text-slate-500 font-bold">اضغط (إظهار كود الربط QR) للبدء</span>`);
+
+  if (qrArea) qrArea.innerHTML = qrImgHtml;
+
+  if (pairCodeBox && pairCodeVal) {
+    if (data.pair_code) {
+      pairCodeBox.classList.remove('hidden');
+      pairCodeVal.textContent = data.pair_code;
+    } else {
+      pairCodeBox.classList.add('hidden');
+    }
+  }
+
+  if (errBox) {
+    if (data.last_error) {
+      errBox.textContent = data.last_error;
+      errBox.classList.remove('hidden');
+    } else if (!data.available) {
+      errBox.textContent = 'محرك الإرسال التلقائي غير مثبت على هذا الخادم المحلي (سيعمل تلقائياً على خادم Render المباشر).';
+      errBox.classList.remove('hidden');
+    } else {
+      errBox.classList.add('hidden');
+    }
+  }
+
+  // 2. Update Single WhatsApp Modal Auto Button
+  const singleAutoBtn = document.getElementById('btn-wa-modal-auto-send');
+  if (singleAutoBtn) {
+    singleAutoBtn.classList.toggle('hidden', !data.connected);
+  }
+
+  // 3. Update Bulk WhatsApp Modal Status Bar & Inline QR
+  const bar = document.getElementById('bulk-wa-auto-status-bar');
+  const dot = document.getElementById('bulk-wa-auto-dot');
+  const titleEl = document.getElementById('bulk-wa-auto-status-title');
+  const descEl = document.getElementById('bulk-wa-auto-status-desc');
+  const qrToggleBtn = document.getElementById('btn-bulk-wa-inline-qr-toggle');
+  const inlineQrBox = document.getElementById('bulk-wa-inline-qr-box');
+  const inlineQrCanvas = document.getElementById('bulk-wa-inline-qr-canvas');
+  const inlinePairCode = document.getElementById('bulk-wa-inline-pair-code');
+
+  if (bar && dot && titleEl && descEl) {
+    if (data.connected) {
+      bar.className = 'p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-emerald-50 border-emerald-300';
+      dot.className = 'w-3 h-3 rounded-full bg-emerald-500 animate-pulse shrink-0';
+      titleEl.className = 'font-black text-emerald-950 text-xs';
+      titleEl.textContent = `✅ الإرسال التلقائي متصل وجاهز (${data.connected_phone ? '+' + data.connected_phone : 'متصل'})`;
+      descEl.className = 'text-[11px] text-emerald-800 font-semibold';
+      descEl.textContent = 'اضغط (إرسال تلقائي للجميع الآن) وسيقوم السيرفر بإرسال جميع الرسائل بنفسه دون أي تدخل منك!';
+      if (qrToggleBtn) qrToggleBtn.classList.add('hidden');
+      if (inlineQrBox) inlineQrBox.classList.add('hidden');
+    } else {
+      bar.className = 'p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-amber-50 border-amber-300';
+      dot.className = 'w-3 h-3 rounded-full bg-amber-500 shrink-0';
+      titleEl.className = 'font-black text-amber-950 text-xs';
+      titleEl.textContent = '⚠️ الواتساب التلقائي غير مربوط بعد — اربطه مرة واحدة ليُرسل تلقائياً للجميع';
+      descEl.className = 'text-[11px] text-amber-800';
+      descEl.textContent = 'اضغط (ربط الواتساب الآن) وامسح كود QR بجوالك مرة واحدة فقط، وسيحفظ النظام الاتصال دائماً.';
+      if (qrToggleBtn) qrToggleBtn.classList.remove('hidden');
+    }
+  }
+
+  if (inlineQrCanvas && inlineQrBox && !inlineQrBox.classList.contains('hidden')) {
+    inlineQrCanvas.innerHTML = qrImgHtml;
+  }
+  if (inlinePairCode) {
+    if (data.pair_code) {
+      inlinePairCode.textContent = data.pair_code;
+      inlinePairCode.classList.remove('hidden');
+    } else {
+      inlinePairCode.classList.add('hidden');
+    }
+  }
+}
+
+async function startAutoWhatsAppQR(forceFresh = false) {
+  showToast('جاري تجهيز رمز الربط (QR) من الواتساب...', 'info');
+  const qrArea = document.getElementById('wa-qr-display-area');
+  if (qrArea) {
+    qrArea.innerHTML = '<i class="fa-solid fa-spinner fa-spin text-3xl text-emerald-600 mb-2"></i><span class="text-xs font-bold text-slate-600">جاري الاتصال وتوليد رمز QR...</span>';
+  }
+  try {
+    const res = await fetch(`${API_BASE}/whatsapp/connect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ force_fresh: Boolean(forceFresh) })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'تعذر بدء الربط');
+    refreshAutoWhatsAppStatus(true);
+  } catch (err) {
+    showToast(err.message || 'تعذر توليد كود QR', 'error');
+  }
+}
+
+async function requestAutoWhatsAppPhoneCode() {
+  const inp = document.getElementById('wa-pair-phone-input');
+  const phone = inp ? inp.value.trim() : '';
+  if (!phone) {
+    showToast('يرجى كتابة رقم جوال الواتساب أولاً (مثال: 05xxxxxxxx)', 'warning');
+    return;
+  }
+  const btn = document.getElementById('btn-wa-pair-phone');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'جاري التوليد...';
+  }
+  try {
+    const res = await fetch(`${API_BASE}/whatsapp/pair-phone`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'تعذر توليد رمز الربط');
+    showToast(data.message || 'تم توليد رمز الربط بنجاح', 'success');
+    refreshAutoWhatsAppStatus(true);
+  } catch (err) {
+    showToast(err.message || 'تعذر توليد الرمز', 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'توليد الرمز';
+    }
+  }
+}
+
+async function requestInlinePhonePairCode() {
+  const inp = document.getElementById('bulk-wa-inline-phone');
+  const phone = inp ? inp.value.trim() : '';
+  if (!phone) {
+    showToast('يرجى إدخال رقم الجوال أولاً', 'warning');
+    return;
+  }
+  showToast('جاري توليد رمز الربط المكون من 8 خانات...', 'info');
+  try {
+    const res = await fetch(`${API_BASE}/whatsapp/pair-phone`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'تعذر توليد رمز الربط');
+    showToast('تم توليد رمز الربط! أدخله الآن في واتساب جوالك ← الأجهزة المرتبطة', 'success');
+    refreshAutoWhatsAppStatus(true);
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function logoutAutoWhatsApp() {
+  if (!confirm('هل تريد فصل ارتباط الواتساب الحالي من النظام؟\nستحتاج لمسح كود QR مرة أخرى لتفعيل الإرسال التلقائي.')) return;
+  try {
+    const res = await fetch(`${API_BASE}/whatsapp/logout`, { method: 'POST' });
+    const data = await res.json();
+    showToast(data.message || 'تم فصل الربط بنجاح', 'success');
+    refreshAutoWhatsAppStatus(false);
+  } catch (err) {
+    showToast('حدث خطأ أثناء فصل الربط', 'error');
+  }
+}
+
+function toggleInlineBulkWaQR(forceOpen) {
+  const box = document.getElementById('bulk-wa-inline-qr-box');
+  if (!box) return;
+  const willOpen = forceOpen !== undefined ? forceOpen : box.classList.contains('hidden');
+  box.classList.toggle('hidden', !willOpen);
+  if (willOpen) {
+    startAutoWhatsAppQR(false);
+  }
+}
+
+function onBulkWaModeChange() {
+  const mode = document.getElementById('bulk-wa-mode-select')?.value || 'server_auto';
+  const delayWrap = document.getElementById('bulk-wa-delay-wrap');
+  const targetWrap = document.getElementById('bulk-wa-target-wrap');
+  const startLabel = document.getElementById('btn-start-bulk-wa-label');
+  const footerHint = document.getElementById('bulk-wa-footer-hint');
+
+  if (mode === 'server_auto') {
+    if (delayWrap) delayWrap.classList.remove('hidden');
+    if (targetWrap) targetWrap.classList.add('hidden');
+    if (startLabel) startLabel.textContent = 'إرسال تلقائي للجميع الآن';
+    if (footerHint) footerHint.innerHTML = '<i class="fa-solid fa-bolt text-amber-500 ml-1"></i> اضغط الزر مرة واحدة وسيقوم السيرفر بإرسال جميع الرسائل تلقائياً حتى لو أغلقت الشاشة';
+  } else {
+    if (delayWrap) delayWrap.classList.add('hidden');
+    if (targetWrap) targetWrap.classList.remove('hidden');
+    if (startLabel) startLabel.textContent = 'بدء الإرسال اليدوي السريع';
+    if (footerHint) footerHint.innerHTML = '<i class="fa-solid fa-circle-info text-emerald-600 ml-1"></i> الوضع اليدوي يفتح محادثة كل عميل عبر تطبيق الواتساب بضغطة زر';
+  }
+}
+
+function startServerJobPolling() {
+  if (waAutoState.jobPollTimer) return;
+  waAutoState.jobPollTimer = setInterval(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/whatsapp/job`);
+      if (!res.ok) return;
+      const job = await res.json();
+      syncServerJobToBulkModal(job);
+      if (!job.active) {
+        stopServerJobPolling();
+        waAutoState.serverJobActive = false;
+        showToast(`اكتمل الإرسال التلقائي: تم إرسال ${job.sent} رسالة بنجاح${job.failed > 0 ? ` (تعذر ${job.failed})` : ''} ✅`, 'success');
+      }
+    } catch (e) {
+      console.warn('Job poll error:', e);
+    }
+  }, 2000);
+}
+
+function stopServerJobPolling() {
+  if (waAutoState.jobPollTimer) {
+    clearInterval(waAutoState.jobPollTimer);
+    waAutoState.jobPollTimer = null;
+  }
+}
+
+function syncServerJobToBulkModal(job) {
+  waAutoState.serverJobActive = Boolean(job.active);
+  const banner = document.getElementById('bulk-wa-queue-banner');
+  const statusEl = document.getElementById('bulk-wa-queue-status');
+  const subEl = document.getElementById('bulk-wa-queue-substatus');
+  const badgeEl = document.getElementById('bulk-wa-queue-progress-badge');
+  const barEl = document.getElementById('bulk-wa-queue-progress-bar');
+  const nextBtn = document.getElementById('btn-bulk-wa-next-main');
+  const startBtn = document.getElementById('btn-start-bulk-wa');
+  const popupWarn = document.getElementById('bulk-wa-popup-warning');
+
+  if (popupWarn) popupWarn.classList.add('hidden');
+  if (nextBtn) nextBtn.classList.add('hidden');
+
+  if (job.results && Array.isArray(job.results)) {
+    job.results.forEach(r => {
+      if (r.status === 'sent' && r.id) bulkWaState.sentIds.add(r.id);
+      if (r.status === 'failed' && r.id) waAutoState.failedIds.add(r.id);
+    });
+  }
+
+  const total = job.total || 0;
+  const processed = (job.sent || 0) + (job.failed || 0);
+  const pct = total > 0 ? Math.round((processed / total) * 100) : 0;
+
+  if (banner) banner.classList.remove('hidden');
+  if (badgeEl) badgeEl.textContent = `${processed} / ${total}`;
+  if (barEl) barEl.style.width = `${pct}%`;
+
+  if (job.active) {
+    if (startBtn) startBtn.classList.add('hidden');
+    if (statusEl) {
+      statusEl.textContent = `⚡ جاري الإرسال التلقائي (${processed} من ${total}) — العميل الحالي: ${job.current_name || '...'}`;
+    }
+    if (subEl) {
+      subEl.textContent = `تم إرسال: ${job.sent} ✅ | فشل: ${job.failed} — السيرفر يرسل للجميع تلقائياً في الخلفية (لا حاجة لفعل أي شيء)`;
+    }
+  } else {
+    if (startBtn) startBtn.classList.remove('hidden');
+    if (statusEl) {
+      statusEl.textContent = `✅ اكتمل الإرسال التلقائي (${job.sent} نجحت من أصل ${total}${job.failed > 0 ? ` — تعذر ${job.failed}` : ''})`;
+    }
+    if (subEl) {
+      subEl.textContent = `انتهى الإرسال الساعة ${job.finished_at || ''}. يمكنك إغلاق النافذة أو بدء إرسال جديد.`;
+    }
+  }
+
+  renderBulkWaRecipientsList();
+}
+
+async function startServerAutoBulkWhatsApp(queue, rawTpl) {
+  if (!waAutoState.connected) {
+    showToast('يرجى ربط الواتساب أولاً بمسح رمز QR لتفعيل الإرسال التلقائي الكامل!', 'warning');
+    toggleInlineBulkWaQR(true);
+    return;
+  }
+
+  const delayVal = document.getElementById('bulk-wa-delay-select')?.value || '4-7';
+  const [dMin, dMax] = delayVal.split('-').map(v => parseInt(v, 10) || 5);
+
+  const recipients = queue.map(c => ({
+    id: c.id,
+    full_name: c.full_name,
+    phone: normalizeWhatsAppPhone(c.phone),
+    message: formatCustomerWhatsAppMessage(rawTpl, c)
+  }));
+
+  waAutoState.failedIds.clear();
+  const startBtn = document.getElementById('btn-start-bulk-wa');
+  if (startBtn) startBtn.disabled = true;
+
+  try {
+    const res = await fetch(`${API_BASE}/whatsapp/send-bulk`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        recipients,
+        delay_min: dMin,
+        delay_max: dMax
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'تعذر بدء الإرسال التلقائي');
+
+    showToast(`بدأ الإرسال التلقائي في الخلفية لـ ${recipients.length} عميل ⚡`, 'success');
+    if (data.job) syncServerJobToBulkModal(data.job);
+    startServerJobPolling();
+  } catch (err) {
+    showToast(err.message || 'فشل بدء الإرسال التلقائي', 'error');
+  } finally {
+    if (startBtn) startBtn.disabled = false;
+  }
 }
 
 // ==================== BULK WHATSAPP BROADCAST (الإرسال الجماعي للواتساب) ==================== //
@@ -4219,7 +4685,9 @@ function openBulkWhatsAppModalForTrip(tripId) {
 }
 
 function openBulkWhatsAppModal(sourceView = 'customers', explicitTripId = null) {
-  stopBulkWaQueue();
+  if (!waAutoState.serverJobActive) {
+    stopBulkWaQueue(false);
+  }
   const modal = document.getElementById('bulk-whatsapp-modal');
   if (modal) modal.classList.add('hidden');
   populateTripSelectors();
@@ -4250,12 +4718,20 @@ function openBulkWhatsAppModal(sourceView = 'customers', explicitTripId = null) 
   renderBulkWaFormulaButtons();
   loadBulkWaFormulaIntoTextarea(bulkWaState.formulaIdx);
   onBulkWaFilterChange(sourceView === 'customers' && selectedCustomerIdsInTable.size > 0);
+  onBulkWaModeChange();
 
   if (modal) modal.classList.remove('hidden');
+  refreshAutoWhatsAppStatus(false);
 }
 
 function closeBulkWhatsAppModal() {
-  stopBulkWaQueue();
+  stopAutoWaStatusPolling();
+  stopServerJobPolling();
+  if (!waAutoState.serverJobActive) {
+    stopBulkWaQueue(false);
+  } else {
+    showToast('الإرسال التلقائي ما زال مستمراً في الخلفية حتى يكتمل لجميع العملاء ⚡', 'info');
+  }
   const modal = document.getElementById('bulk-whatsapp-modal');
   if (modal) modal.classList.add('hidden');
 }
@@ -4374,13 +4850,14 @@ function renderBulkWaRecipientsList() {
   list.forEach((c, idx) => {
     const isChecked = bulkWaState.selectedIds.has(c.id);
     const isSent = bulkWaState.sentIds.has(c.id);
+    const isFailed = waAutoState.failedIds && waAutoState.failedIds.has(c.id);
     const isNextUp = nextQueueCust && nextQueueCust.id === c.id;
     const hasPhone = Boolean(normalizeWhatsAppPhone(c.phone));
 
     const row = document.createElement('div');
     row.id = `bulk-wa-row-${c.id}`;
     row.className = `px-4 py-2.5 flex items-center justify-between gap-2 transition ${
-      isNextUp ? 'bg-amber-50 border-r-4 border-amber-500' : (isSent ? 'bg-emerald-50/70' : 'hover:bg-slate-50')
+      isNextUp ? 'bg-amber-50 border-r-4 border-amber-500' : (isFailed ? 'bg-rose-50/70' : (isSent ? 'bg-emerald-50/70' : 'hover:bg-slate-50'))
     }`;
     row.innerHTML = `
       <label class="flex items-center gap-3 cursor-pointer flex-1 min-w-0">
@@ -4394,7 +4871,8 @@ function renderBulkWaRecipientsList() {
 
       <div class="flex items-center gap-2 shrink-0">
         ${isNextUp ? `<span class="px-2 py-0.5 bg-amber-200 text-amber-950 rounded-full text-[10px] font-black">التالي ◀</span>` : ''}
-        ${isSent ? `<span class="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-full text-[10px] font-black flex items-center gap-1"><i class="fa-solid fa-check"></i> تم الفتح</span>` : ''}
+        ${isSent ? `<span class="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-full text-[10px] font-black flex items-center gap-1"><i class="fa-solid fa-check"></i> تم الإرسال</span>` : ''}
+        ${isFailed && !isSent ? `<span class="px-2 py-0.5 bg-rose-100 text-rose-800 rounded-full text-[10px] font-black flex items-center gap-1"><i class="fa-solid fa-xmark"></i> تعذر</span>` : ''}
         <button type="button" onclick="sendSingleInBulkWaModal(${c.id})" class="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 rounded-lg text-[11px] font-bold transition flex items-center gap-1" title="إرسال لهذا العميل الآن">
           <i class="fa-brands fa-whatsapp"></i>
           <span>${isSent ? 'إعادة إرسال' : 'إرسال'}</span>
@@ -4444,9 +4922,39 @@ function openCustomerWhatsAppWindow(cust, isUserClick = true) {
   return 'opened';
 }
 
-function sendSingleInBulkWaModal(custId) {
+async function sendSingleInBulkWaModal(custId) {
   const cust = state.customers.find(c => c.id === custId);
   if (!cust) return;
+  const mode = document.getElementById('bulk-wa-mode-select')?.value || 'server_auto';
+  const tplBox = document.getElementById('bulk-wa-template-text');
+  const rawTpl = tplBox ? tplBox.value.trim() : '';
+
+  if (mode === 'server_auto' && waAutoState.connected) {
+    if (!rawTpl) {
+      showToast('يرجى كتابة نص الرسالة أولاً', 'warning');
+      return;
+    }
+    const msgText = formatCustomerWhatsAppMessage(rawTpl, cust);
+    showToast(`جاري إرسال الرسالة تلقائياً إلى (${cust.full_name})...`, 'info');
+    try {
+      const res = await fetch(`${API_BASE}/whatsapp/send-single`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: cust.phone, message: msgText })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'فشل الإرسال');
+      bulkWaState.sentIds.add(cust.id);
+      waAutoState.failedIds.delete(cust.id);
+      showToast(`تم الإرسال تلقائياً إلى (${cust.full_name}) ✅`, 'success');
+    } catch (err) {
+      waAutoState.failedIds.add(cust.id);
+      showToast(`تعذر الإرسال إلى (${cust.full_name}): ${err.message}`, 'error');
+    }
+    renderBulkWaRecipientsList();
+    return;
+  }
+
   const result = openCustomerWhatsAppWindow(cust, true);
   if (result === 'blocked') {
     showToast('قام المتصفح بحظر النافذة المنبثقة. يرجى السماح بالنوافذ المنبثقة لهذا الموقع.', 'warning');
@@ -4499,9 +5007,7 @@ function updateBulkWaQueueBanner() {
   }
 }
 
-function startBulkWhatsAppQueue() {
-  stopBulkWaQueue();
-
+async function startBulkWhatsAppQueue() {
   const queue = bulkWaState.filteredList.filter(c => {
     const hasPhone = Boolean(normalizeWhatsAppPhone(c.phone));
     return bulkWaState.selectedIds.has(c.id) && hasPhone;
@@ -4518,6 +5024,13 @@ function startBulkWhatsAppQueue() {
     return;
   }
 
+  const mode = document.getElementById('bulk-wa-mode-select')?.value || 'server_auto';
+  if (mode === 'server_auto') {
+    await startServerAutoBulkWhatsApp(queue, tplBox.value.trim());
+    return;
+  }
+
+  stopBulkWaQueue(false);
   bulkWaState.queueList = queue;
   bulkWaState.queueIndex = 0;
   bulkWaState.queueActive = true;
@@ -4631,11 +5144,19 @@ if (typeof document !== 'undefined') {
   });
 }
 
-function stopBulkWaQueue() {
+async function stopBulkWaQueue(cancelServerJob = true) {
   bulkWaState.queueActive = false;
   if (bulkWaState.timerId) {
     clearTimeout(bulkWaState.timerId);
     bulkWaState.timerId = null;
+  }
+  if (cancelServerJob && waAutoState.serverJobActive) {
+    try {
+      await fetch(`${API_BASE}/whatsapp/job/stop`, { method: 'POST' });
+      showToast('تم إيقاف الإرسال التلقائي بنجاح', 'info');
+    } catch (e) {}
+    waAutoState.serverJobActive = false;
+    stopServerJobPolling();
   }
   const banner = document.getElementById('bulk-wa-queue-banner');
   if (banner) banner.classList.add('hidden');
@@ -4647,8 +5168,9 @@ function stopBulkWaQueue() {
 }
 
 function resetBulkWaSentStatus() {
-  stopBulkWaQueue();
+  stopBulkWaQueue(true);
   bulkWaState.sentIds.clear();
+  waAutoState.failedIds.clear();
   renderBulkWaRecipientsList();
   showToast('تم تصفير حالة الإرسال بنجاح', 'info');
 }

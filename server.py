@@ -18,6 +18,7 @@ import openpyxl
 
 import database
 import backup_manager
+from wa_engine import wa_engine
 
 app = FastAPI(title="نظام كشف العملاء في الرحلات – المنفذ المثالي")
 
@@ -105,6 +106,10 @@ def on_startup():
         backup_manager.create_backup("server_start")
     except Exception as e:
         print("Startup warning:", e)
+    try:
+        wa_engine.auto_start_if_session_exists()
+    except Exception as e:
+        print("WhatsApp auto-reconnect warning:", e)
 
 # ----------------- Models ----------------- #
 
@@ -1286,6 +1291,69 @@ def reset_demo_data():
     database.seed_data(conn)
     conn.close()
     return {"success": True, "message": "تمت إعادة ضبط البيانات التجريبية بنجاح"}
+
+# ----------------- Built-in Free WhatsApp Auto-Sender API ----------------- #
+
+class WhatsAppConnectRequest(BaseModel):
+    force_fresh: bool = False
+
+class WhatsAppPairPhoneRequest(BaseModel):
+    phone: str
+
+class WhatsAppSingleSendRequest(BaseModel):
+    phone: str
+    message: str
+
+class WhatsAppBulkSendRequest(BaseModel):
+    recipients: List[Dict[str, Any]]
+    delay_min: int = 5
+    delay_max: int = 8
+
+@app.get("/api/whatsapp/status")
+def get_whatsapp_status():
+    return wa_engine.get_status()
+
+@app.post("/api/whatsapp/connect")
+def connect_whatsapp(req: WhatsAppConnectRequest = WhatsAppConnectRequest()):
+    res = wa_engine.start_session(force_fresh=req.force_fresh)
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("detail", "تعذر بدء الربط"))
+    return res
+
+@app.post("/api/whatsapp/pair-phone")
+def pair_whatsapp_phone(req: WhatsAppPairPhoneRequest):
+    res = wa_engine.start_phone_pairing(req.phone)
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("detail", "تعذر توليد رمز الربط"))
+    return res
+
+@app.post("/api/whatsapp/logout")
+def logout_whatsapp():
+    return wa_engine.logout_session(delete_files=True)
+
+@app.post("/api/whatsapp/send-single")
+def send_whatsapp_single(req: WhatsAppSingleSendRequest):
+    res = wa_engine.send_single_message(req.phone, req.message)
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("error", "فشل إرسال الرسالة"))
+    return {"success": True, "message": "تم إرسال الرسالة تلقائياً عبر الواتساب بنجاح"}
+
+@app.post("/api/whatsapp/send-bulk")
+def send_whatsapp_bulk(req: WhatsAppBulkSendRequest):
+    if not req.recipients:
+        raise HTTPException(status_code=400, detail="قائمة المستلمين فارغة")
+    res = wa_engine.start_bulk_job(req.recipients, delay_min=req.delay_min, delay_max=req.delay_max)
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("detail", "تعذر بدء الإرسال التلقائي"))
+    return res
+
+@app.get("/api/whatsapp/job")
+def get_whatsapp_job_status():
+    return wa_engine.get_job_snapshot()
+
+@app.post("/api/whatsapp/job/stop")
+def stop_whatsapp_job():
+    return wa_engine.stop_bulk_job()
 
 @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 def index():
