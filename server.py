@@ -153,6 +153,7 @@ class CustomerCreate(BaseModel):
     ticket_price: Optional[str] = "0"
     status: Optional[str] = "مسجل"
     notes: Optional[str] = ""
+    name_color: Optional[str] = ""
 
 class CustomerUpdate(BaseModel):
     full_name: Optional[str] = None
@@ -165,6 +166,7 @@ class CustomerUpdate(BaseModel):
     ticket_price: Optional[str] = None
     status: Optional[str] = None
     notes: Optional[str] = None
+    name_color: Optional[str] = None
 
 class CustomerStatusUpdate(BaseModel):
     status: str

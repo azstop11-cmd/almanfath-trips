@@ -3709,6 +3709,117 @@ function filterBusSupervisor() {
   renderBusSupervisorTable(filtered);
 }
 
+const BUS_FAMILY_COLORS = [
+  { key: '#dbeafe', accent: '#2563eb', label: 'أزرق سماوي' },
+  { key: '#dcfce7', accent: '#16a34a', label: 'أخضر نعناعي' },
+  { key: '#fef3c7', accent: '#d97706', label: 'أصفر ذهبي' },
+  { key: '#fce7f3', accent: '#db2777', label: 'وردي' },
+  { key: '#ede9fe', accent: '#7c3aed', label: 'بنفسجي' },
+  { key: '#ffedd5', accent: '#ea580c', label: 'برتقالي' },
+  { key: '#cffafe', accent: '#0891b2', label: 'فيروزي' },
+  { key: '#fee2e2', accent: '#dc2626', label: 'أحمر فاتح' },
+  { key: '#e2e8f0', accent: '#475569', label: 'رمادي' }
+];
+
+function getBusNameColorStyle(colorVal) {
+  if (!colorVal || !colorVal.trim()) return '';
+  const preset = BUS_FAMILY_COLORS.find(p => p.key.toLowerCase() === colorVal.toLowerCase());
+  const bg = preset ? preset.key : colorVal;
+  const accent = preset ? preset.accent : colorVal;
+  return `background-color: ${bg} !important; border-right: 4px solid ${accent} !important; -webkit-print-color-adjust: exact; print-color-adjust: exact;`;
+}
+
+function getBusColorDotColor(colorVal) {
+  if (!colorVal || !colorVal.trim()) return '';
+  const preset = BUS_FAMILY_COLORS.find(p => p.key.toLowerCase() === colorVal.toLowerCase());
+  return preset ? preset.accent : colorVal;
+}
+
+function closeBusColorPopover() {
+  const existing = document.getElementById('bus-name-color-popover');
+  if (existing) existing.remove();
+}
+
+function openBusNameColorPicker(event, custId) {
+  event.stopPropagation();
+  closeBusColorPopover();
+
+  const cust = state.customers.find(c => c.id === custId);
+  if (!cust) return;
+  const currentColor = (cust.name_color || '').trim();
+  const btnRect = event.currentTarget.getBoundingClientRect();
+
+  const pop = document.createElement('div');
+  pop.id = 'bus-name-color-popover';
+  pop.className = 'no-print fixed z-[9999] bg-white rounded-2xl shadow-2xl border border-slate-200 p-3 w-64 text-right fade-in';
+  pop.onclick = (e) => e.stopPropagation();
+
+  const swatchesHtml = BUS_FAMILY_COLORS.map(c => {
+    const isSel = currentColor.toLowerCase() === c.key.toLowerCase();
+    return `
+      <button type="button" onclick="applyBusCustomerNameColor(${custId}, '${c.key}')"
+        title="${c.label}"
+        class="w-7 h-7 rounded-full border-2 transition transform hover:scale-110 flex items-center justify-center ${isSel ? 'ring-2 ring-slate-800 ring-offset-1 scale-110' : ''}"
+        style="background-color: ${c.key}; border-color: ${c.accent};">
+        ${isSel ? `<i class="fa-solid fa-check text-[10px]" style="color:${c.accent}"></i>` : ''}
+      </button>
+    `;
+  }).join('');
+
+  pop.innerHTML = `
+    <div class="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
+      <span class="text-xs font-black text-slate-800 truncate max-w-[180px]">تلوين خانة: ${cust.full_name}</span>
+      <button type="button" onclick="closeBusColorPopover()" class="text-slate-400 hover:text-slate-700 text-xs p-0.5">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+    </div>
+    <p class="text-[10px] text-slate-500 font-semibold mb-2">اختر لوناً لتمييز أفراد العائلة الواحدة:</p>
+    <div class="flex flex-wrap items-center gap-2 mb-3">
+      ${swatchesHtml}
+    </div>
+    <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+      <label class="flex items-center gap-1.5 text-[11px] font-bold text-slate-600 cursor-pointer hover:text-teal-700">
+        <input type="color" value="${currentColor && currentColor.startsWith('#') ? currentColor : '#bae6fd'}"
+          onchange="applyBusCustomerNameColor(${custId}, this.value)"
+          class="w-6 h-6 rounded cursor-pointer border border-slate-300 p-0">
+        <span>لون مخصص</span>
+      </label>
+      <button type="button" onclick="applyBusCustomerNameColor(${custId}, '')"
+        class="px-2.5 py-1 bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-700 rounded-lg text-[11px] font-bold transition flex items-center gap-1">
+        <i class="fa-solid fa-eraser text-[10px]"></i>
+        <span>بدون لون</span>
+      </button>
+    </div>
+  `;
+
+  document.body.appendChild(pop);
+
+  // Position cleanly near the button without going off-screen
+  const popRect = pop.getBoundingClientRect();
+  let top = btnRect.bottom + 6;
+  if (top + popRect.height > window.innerHeight - 12) {
+    top = Math.max(12, btnRect.top - popRect.height - 6);
+  }
+  let left = btnRect.left - popRect.width + btnRect.width;
+  if (left < 12) left = 12;
+  if (left + popRect.width > window.innerWidth - 12) {
+    left = window.innerWidth - popRect.width - 12;
+  }
+  pop.style.top = `${top}px`;
+  pop.style.left = `${left}px`;
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', () => {
+    closeBusColorPopover();
+  });
+}
+
+async function applyBusCustomerNameColor(custId, colorVal) {
+  closeBusColorPopover();
+  await updateBusCustomerField(custId, 'name_color', colorVal || '');
+}
+
 function renderBusSupervisorTable(list) {
   const tbody = document.getElementById('bus-supervisor-tbody');
   const counter = document.getElementById('bus-table-counter');
@@ -3727,7 +3838,11 @@ function renderBusSupervisorTable(list) {
 
   list.forEach((c, idx) => {
     const isNoShow = c.status === 'عدم الحضور';
-    let waPhone = c.phone.replace(/\D/g, '');
+    const nameColor = (c.name_color || '').trim();
+    const nameCellStyle = getBusNameColorStyle(nameColor);
+    const dotColor = getBusColorDotColor(nameColor);
+
+    let waPhone = (c.phone || '').replace(/\D/g, '');
     if (waPhone.startsWith('05')) waPhone = '966' + waPhone.substring(1);
     else if (waPhone.startsWith('5')) waPhone = '966' + waPhone;
 
@@ -3748,15 +3863,23 @@ function renderBusSupervisorTable(list) {
     tr.innerHTML = `
       <td class="text-center text-slate-400 font-mono text-xs">${idx + 1}</td>
       
-      <!-- 1. اسم الراكب -->
-      <td>
-        <div class="flex items-center gap-2">
-          <span onclick="openCustomerCard(${c.id})" class="font-bold text-slate-800 hover:text-teal-700 cursor-pointer text-sm">
-            ${c.full_name}
-          </span>
-          <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${c.pickup_point.includes('شقراء') ? 'badge-shaqra' : 'badge-dawadmi'}">
-            ${c.pickup_point}
-          </span>
+      <!-- 1. اسم الراكب + تلوين العوائل -->
+      <td style="${nameCellStyle}" class="transition-colors">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span onclick="openCustomerCard(${c.id})" class="font-bold text-slate-900 hover:text-teal-700 cursor-pointer text-sm">
+              ${c.full_name}
+            </span>
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${c.pickup_point.includes('شقراء') ? 'badge-shaqra' : 'badge-dawadmi'}">
+              ${c.pickup_point}
+            </span>
+          </div>
+          <button type="button" onclick="openBusNameColorPicker(event, ${c.id})"
+            title="${nameColor ? 'تغيير أو إزالة لون خانة الاسم' : 'تلوين خانة الاسم (لتمييز العائلة)'}"
+            class="no-print w-6 h-6 rounded-full border flex items-center justify-center shrink-0 transition hover:scale-110 shadow-2xs ${nameColor ? 'border-white ring-1 ring-slate-300' : 'bg-white border-slate-300 text-slate-400 hover:text-teal-600 hover:border-teal-400'}"
+            style="${dotColor ? `background-color: ${dotColor};` : ''}">
+            ${dotColor ? '<i class="fa-solid fa-palette text-[10px] text-white"></i>' : '<i class="fa-solid fa-palette text-[10px]"></i>'}
+          </button>
         </div>
       </td>
 

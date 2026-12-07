@@ -97,11 +97,13 @@ def init_db():
     );
     """)
 
-    # Ensure ticket_price column exists for migrations
+    # Ensure ticket_price and name_color columns exist for migrations
     cursor.execute("PRAGMA table_info(customers)")
     existing_cols = [c[1] for c in cursor.fetchall()]
     if "ticket_price" not in existing_cols:
         cursor.execute("ALTER TABLE customers ADD COLUMN ticket_price TEXT DEFAULT '0'")
+    if "name_color" not in existing_cols:
+        cursor.execute("ALTER TABLE customers ADD COLUMN name_color TEXT DEFAULT ''")
 
     conn.commit()
 
