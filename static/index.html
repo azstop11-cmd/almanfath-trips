@@ -1413,20 +1413,40 @@
 
             </form>
 
-            <!-- Built-in Free WhatsApp Auto-Sender Connection (QR / Phone Code) -->
+            <!-- Built-in Free WhatsApp Auto-Sender Connection (4 Independent Supervisors) -->
             <div id="wa-auto-connect-section" class="mt-8 pt-6 border-t border-slate-200">
               <div class="bg-gradient-to-br from-emerald-50/80 via-white to-teal-50/50 p-5 rounded-2xl border border-emerald-200 space-y-4">
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h3 class="text-sm sm:text-base font-black text-emerald-950 flex items-center gap-2">
                       <i class="fa-brands fa-whatsapp text-emerald-600 text-xl"></i>
-                      <span>ربط الواتساب للإرسال التلقائي المجاني (بضغطة زر للجميع)</span>
+                      <span>ربط أرقام الواتساب للمشرفين (4 مشرفين مستقلين للإرسال التلقائي)</span>
                     </h3>
-                    <p class="text-xs text-slate-600 mt-0.5">اربط رقم واتساب المكتب مرة واحدة فقط (بمسح QR أو برقم الجوال) ليقوم النظام بإرسال جميع الرسائل الجماعية تلقائياً من نفسه دون أي تدخل منك.</p>
+                    <p class="text-xs text-slate-600 mt-0.5">يمكن ربط حتى 4 أرقام واتساب مختلفة (رقم خاص بكل مشرف). اختر أي مشرف أدناه لكتابة اسمه وربط رقم جواله بمسح QR أو رمز الهاتف.</p>
                   </div>
                   <div id="wa-auto-status-pill" class="self-start sm:self-auto px-3 py-1.5 rounded-full text-xs font-black bg-slate-200 text-slate-700 flex items-center gap-1.5 shrink-0">
                     <span class="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
                     <span>جاري فحص الاتصال...</span>
+                  </div>
+                </div>
+
+                <!-- 4 Supervisors Selector Icons Grid -->
+                <div id="wa-settings-slots-grid" class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                </div>
+
+                <!-- Selected Supervisor Name Editor Bar -->
+                <div class="bg-white p-3.5 rounded-2xl border border-emerald-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div class="flex items-center gap-2 text-xs font-black text-slate-800 shrink-0">
+                    <span id="wa-selected-slot-badge" class="w-7 h-7 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-mono">1</span>
+                    <span>اسم المشرف المحدد:</span>
+                  </div>
+                  <div class="flex items-center gap-2 flex-1 max-w-md">
+                    <input type="text" id="wa-slot-name-input" placeholder="مثال: المشرف أبو عبدالله"
+                      class="flex-1 p-2 text-xs sm:text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:bg-white">
+                    <button type="button" onclick="saveCurrentWaSlotName()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs transition shrink-0 flex items-center gap-1.5 shadow-xs">
+                      <i class="fa-solid fa-check"></i>
+                      <span>حفظ الاسم</span>
+                    </button>
                   </div>
                 </div>
 
@@ -1437,14 +1457,14 @@
                       <i class="fa-solid fa-circle-check text-emerald-200"></i>
                     </div>
                     <div>
-                      <div class="font-black text-sm">الواتساب متصل وجاهز للإرسال التلقائي الكامل!</div>
+                      <div id="wa-auto-connected-title" class="font-black text-sm">الواتساب متصل وجاهز للإرسال التلقائي الكامل!</div>
                       <div class="text-xs text-emerald-100 mt-0.5">الرقم المرتبط حالياً: <span id="wa-auto-connected-phone" class="font-mono font-bold text-white" dir="ltr">-</span> • الجلسة محفوظة تلقائياً 24/7</div>
                     </div>
                   </div>
                   <div class="flex flex-wrap items-center gap-2">
                     <button type="button" onclick="openBulkWhatsAppModal('customers')" class="px-3.5 py-2 bg-white hover:bg-emerald-50 text-emerald-800 font-black rounded-xl text-xs shadow transition flex items-center gap-1.5">
                       <i class="fa-solid fa-paper-plane"></i>
-                      <span>فتح الإرسال الجماعي الآن</span>
+                      <span>إرسال جماعي بهذا الرقم</span>
                     </button>
                     <button type="button" onclick="logoutAutoWhatsApp()" class="px-3 py-2 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl text-xs transition flex items-center gap-1">
                       <i class="fa-solid fa-link-slash"></i>
@@ -2167,12 +2187,19 @@
           <textarea id="wa-modal-preview-text" rows="5" class="w-full p-3 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:bg-white focus:outline-none font-medium leading-relaxed"></textarea>
         </div>
 
+        <!-- Supervisor Sender Picker for Single Auto-Send -->
+        <div id="wa-single-slots-wrap" class="hidden bg-slate-50 p-3 rounded-2xl border border-slate-200 space-y-2">
+          <span class="block text-[11px] font-bold text-slate-600">اختر المشرف (رقم الواتساب المرسِل):</span>
+          <div id="wa-single-slots-row" class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+          </div>
+        </div>
+
         <!-- Send Buttons -->
         <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
           <button type="button" onclick="closeWhatsAppModal()" class="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl font-bold">إلغاء</button>
           <button type="button" id="btn-wa-modal-auto-send" onclick="sendWhatsAppModalAutoDirect()" class="hidden px-5 py-2.5 bg-teal-700 hover:bg-teal-800 text-white font-black rounded-xl shadow-md transition flex items-center gap-2">
             <i class="fa-solid fa-bolt text-amber-300"></i>
-            <span>إرسال تلقائي مباشر الآن</span>
+            <span id="btn-wa-modal-auto-send-label">إرسال تلقائي مباشر الآن</span>
           </button>
           <button type="button" onclick="sendWhatsAppModalDirect()" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-md transition flex items-center gap-2">
             <i class="fa-brands fa-whatsapp text-base"></i>
@@ -2202,6 +2229,22 @@
 
       <div class="p-5 sm:p-6 space-y-4 text-xs max-h-[85vh] overflow-y-auto">
         
+        <!-- 4 Supervisors Switcher Icons Grid (Choose which supervisor sends!) -->
+        <div class="bg-slate-50 p-3.5 rounded-2xl border border-slate-200 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-black text-slate-800 text-xs flex items-center gap-1.5">
+              <i class="fa-solid fa-users-gear text-emerald-600"></i>
+              <span>اختر المشرف المرسِل (التبديل بين أرقام الواتساب الأربعة):</span>
+            </span>
+            <button type="button" onclick="closeBulkWhatsAppModal(); navigate('settings');" class="text-[11px] font-bold text-teal-700 hover:underline flex items-center gap-1">
+              <i class="fa-solid fa-pen-to-square"></i>
+              <span>تعديل أسماء المشرفين</span>
+            </button>
+          </div>
+          <div id="bulk-wa-slots-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          </div>
+        </div>
+
         <!-- Built-in Auto WhatsApp Status Bar -->
         <div id="bulk-wa-auto-status-bar" class="p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-slate-50 border-slate-200">
           <div class="flex items-center gap-2.5">
@@ -2418,6 +2461,6 @@
   <div id="toast-container" class="no-print fixed bottom-5 left-5 z-50 space-y-2 pointer-events-none"></div>
 
   <!-- App Script -->
-  <script src="/static/app.js?v=20261207_v18_bus_name_colors"></script>
+  <script src="/static/app.js?v=20261207_v19_wa_4_supervisors"></script>
 </body>
 </html>

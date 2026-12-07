@@ -1294,68 +1294,111 @@ def reset_demo_data():
     conn.close()
     return {"success": True, "message": "تمت إعادة ضبط البيانات التجريبية بنجاح"}
 
-# ----------------- Built-in Free WhatsApp Auto-Sender API ----------------- #
+# ----------------- Built-in Free WhatsApp Auto-Sender API (4 Supervisors) ----------------- #
+
+class WhatsAppSlotRequest(BaseModel):
+    slot: int = 1
 
 class WhatsAppConnectRequest(BaseModel):
+    slot: int = 1
     force_fresh: bool = False
 
 class WhatsAppPairPhoneRequest(BaseModel):
+    slot: int = 1
     phone: str
 
 class WhatsAppSingleSendRequest(BaseModel):
+    slot: int = 1
     phone: str
     message: str
 
 class WhatsAppBulkSendRequest(BaseModel):
+    slot: int = 1
     recipients: List[Dict[str, Any]]
     delay_min: int = 5
     delay_max: int = 8
 
+class WhatsAppSlotNameRequest(BaseModel):
+    slot: int = 1
+    name: str
+
+def _load_wa_slot_names(conn: sqlite3.Connection) -> Dict[str, str]:
+    cursor = conn.cursor()
+    cursor.execute("SELECT key, value FROM settings WHERE key LIKE 'wa_slot_name_%'")
+    rows = {r["key"]: r["value"] for r in cursor.fetchall()}
+    names = {}
+    for i in range(1, 5):
+        names[str(i)] = (rows.get(f"wa_slot_name_{i}", "") or "").strip() or f"المشرف {i}"
+    return names
+
 @app.get("/api/whatsapp/status")
-def get_whatsapp_status():
-    return wa_engine.get_status()
+def get_whatsapp_status(slot: int = Query(1, ge=1, le=4), conn: sqlite3.Connection = Depends(get_db)):
+    data = wa_engine.get_status(slot=slot)
+    names = _load_wa_slot_names(conn)
+    data["slot_names"] = names
+    data["slot_name"] = names.get(str(slot), f"المشرف {slot}")
+    for k, info in data.get("slots", {}).items():
+        info["name"] = names.get(k, f"المشرف {k}")
+    return data
+
+@app.post("/api/whatsapp/slot-name")
+async def update_whatsapp_slot_name(req: WhatsAppSlotNameRequest, conn: sqlite3.Connection = Depends(get_db)):
+    slot = max(1, min(4, int(req.slot or 1)))
+    clean_name = (req.name or "").strip() or f"المشرف {slot}"
+    cursor = conn.cursor()
+    cursor.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (f"wa_slot_name_{slot}", clean_name))
+    conn.commit()
+    await broadcast_change("settings", "wa_slot_name")
+    return {"success": True, "slot": slot, "name": clean_name, "message": f"تم حفظ اسم ({clean_name}) بنجاح"}
 
 @app.post("/api/whatsapp/connect")
 def connect_whatsapp(req: WhatsAppConnectRequest = WhatsAppConnectRequest()):
-    res = wa_engine.start_session(force_fresh=req.force_fresh)
+    eng = wa_engine.get_slot(req.slot)
+    res = eng.start_session(force_fresh=req.force_fresh)
     if not res.get("success"):
         raise HTTPException(status_code=400, detail=res.get("detail", "تعذر بدء الربط"))
     return res
 
 @app.post("/api/whatsapp/pair-phone")
 def pair_whatsapp_phone(req: WhatsAppPairPhoneRequest):
-    res = wa_engine.start_phone_pairing(req.phone)
+    eng = wa_engine.get_slot(req.slot)
+    res = eng.start_phone_pairing(req.phone)
     if not res.get("success"):
         raise HTTPException(status_code=400, detail=res.get("detail", "تعذر توليد رمز الربط"))
     return res
 
 @app.post("/api/whatsapp/logout")
-def logout_whatsapp():
-    return wa_engine.logout_session(delete_files=True)
+def logout_whatsapp(req: WhatsAppSlotRequest = WhatsAppSlotRequest()):
+    eng = wa_engine.get_slot(req.slot)
+    return eng.logout_session(delete_files=True)
 
 @app.post("/api/whatsapp/send-single")
 def send_whatsapp_single(req: WhatsAppSingleSendRequest):
-    res = wa_engine.send_single_message(req.phone, req.message)
+    eng = wa_engine.get_slot(req.slot)
+    res = eng.send_single_message(req.phone, req.message)
     if not res.get("success"):
         raise HTTPException(status_code=400, detail=res.get("error", "فشل إرسال الرسالة"))
-    return {"success": True, "message": "تم إرسال الرسالة تلقائياً عبر الواتساب بنجاح"}
+    return {"success": True, "slot": req.slot, "message": "تم إرسال الرسالة تلقائياً عبر الواتساب بنجاح"}
 
 @app.post("/api/whatsapp/send-bulk")
 def send_whatsapp_bulk(req: WhatsAppBulkSendRequest):
     if not req.recipients:
         raise HTTPException(status_code=400, detail="قائمة المستلمين فارغة")
-    res = wa_engine.start_bulk_job(req.recipients, delay_min=req.delay_min, delay_max=req.delay_max)
+    eng = wa_engine.get_slot(req.slot)
+    res = eng.start_bulk_job(req.recipients, delay_min=req.delay_min, delay_max=req.delay_max)
     if not res.get("success"):
         raise HTTPException(status_code=400, detail=res.get("detail", "تعذر بدء الإرسال التلقائي"))
     return res
 
 @app.get("/api/whatsapp/job")
-def get_whatsapp_job_status():
-    return wa_engine.get_job_snapshot()
+def get_whatsapp_job_status(slot: int = Query(1, ge=1, le=4)):
+    eng = wa_engine.get_slot(slot)
+    return eng.get_job_snapshot()
 
 @app.post("/api/whatsapp/job/stop")
-def stop_whatsapp_job():
-    return wa_engine.stop_bulk_job()
+def stop_whatsapp_job(req: WhatsAppSlotRequest = WhatsAppSlotRequest()):
+    eng = wa_engine.get_slot(req.slot)
+    return eng.stop_bulk_job()
 
 @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 def index():

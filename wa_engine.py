@@ -32,7 +32,7 @@ except Exception as _imp_err:
     NEONIZE_AVAILABLE = False
     NEONIZE_IMPORT_ERROR = str(_imp_err)
 
-WA_SESSION_DB = os.path.join(database.DATA_DIR, "wa_session.db")
+NUM_WA_SLOTS = 4
 ARABIC_DIGITS_TRANS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 
 
@@ -52,8 +52,17 @@ def normalize_wa_phone(raw_phone: Any) -> str:
     return digits
 
 
+def get_slot_db_path(slot: int) -> str:
+    # Slot 1 preserves the existing wa_session.db so already-paired users stay connected!
+    if slot == 1:
+        return os.path.join(database.DATA_DIR, "wa_session.db")
+    return os.path.join(database.DATA_DIR, f"wa_session_{slot}.db")
+
+
 class WhatsAppAutoEngine:
-    def __init__(self) -> None:
+    def __init__(self, slot: int = 1) -> None:
+        self.slot = slot
+        self.db_path = get_slot_db_path(slot)
         self._lock = threading.RLock()
         self._client: Any = None
         self._thread: Optional[threading.Thread] = None
@@ -64,9 +73,10 @@ class WhatsAppAutoEngine:
         self.connected_phone: str = ""
         self.last_error: str = ""
 
-        # Bulk send background job state
+        # Bulk send background job state (independent per supervisor slot)
         self._job_thread: Optional[threading.Thread] = None
         self.job: Dict[str, Any] = {
+            "slot": slot,
             "active": False,
             "cancel_requested": False,
             "job_id": "",
@@ -82,21 +92,38 @@ class WhatsAppAutoEngine:
             "results": [],
         }
 
+    def get_summary(self) -> Dict[str, Any]:
+        with self._lock:
+            self._sync_live_connected_locked()
+            return {
+                "slot": self.slot,
+                "status": self.status,
+                "connected": self.status == "connected",
+                "connected_phone": self.connected_phone,
+                "job_active": bool(self.job["active"]),
+                "job_sent": int(self.job["sent"]),
+                "job_total": int(self.job["total"]),
+                "session_exists": os.path.exists(self.db_path) and os.path.getsize(self.db_path) > 0,
+            }
+
+    def _sync_live_connected_locked(self) -> None:
+        is_conn = False
+        if self._client is not None:
+            try:
+                is_conn = bool(self._client.is_connected() and self._client.is_logged_in())
+            except Exception:
+                is_conn = self.status == "connected"
+        if is_conn and self.status != "connected":
+            self.status = "connected"
+            self.qr_svg_data_uri = ""
+            self.pair_code = ""
+            self._refresh_me_locked()
+
     def get_status(self) -> Dict[str, Any]:
         with self._lock:
-            is_conn = False
-            if self._client is not None:
-                try:
-                    is_conn = bool(self._client.is_connected() and self._client.is_logged_in())
-                except Exception:
-                    is_conn = self.status == "connected"
-            if is_conn and self.status != "connected":
-                self.status = "connected"
-                self.qr_svg_data_uri = ""
-                self.pair_code = ""
-                self._refresh_me_locked()
-
+            self._sync_live_connected_locked()
             return {
+                "slot": self.slot,
                 "available": NEONIZE_AVAILABLE,
                 "import_error": NEONIZE_IMPORT_ERROR if not NEONIZE_AVAILABLE else "",
                 "status": self.status,
@@ -106,7 +133,7 @@ class WhatsAppAutoEngine:
                 "qr_updated_at": self.qr_updated_at,
                 "pair_code": self.pair_code if self.status in ("qr_ready", "connecting") else "",
                 "last_error": self.last_error,
-                "session_exists": os.path.exists(WA_SESSION_DB) and os.path.getsize(WA_SESSION_DB) > 0,
+                "session_exists": os.path.exists(self.db_path) and os.path.getsize(self.db_path) > 0,
                 "job": self.get_job_snapshot(),
             }
 
@@ -123,7 +150,7 @@ class WhatsAppAutoEngine:
     def auto_start_if_session_exists(self) -> None:
         if not NEONIZE_AVAILABLE:
             return
-        if os.path.exists(WA_SESSION_DB) and os.path.getsize(WA_SESSION_DB) > 0:
+        if os.path.exists(self.db_path) and os.path.getsize(self.db_path) > 0:
             try:
                 self.start_session(force_fresh=False)
             except Exception as e:
@@ -132,7 +159,7 @@ class WhatsAppAutoEngine:
 
     def _delete_session_files(self) -> None:
         for suffix in ("", "-wal", "-shm", "-journal"):
-            p = WA_SESSION_DB + suffix
+            p = self.db_path + suffix
             if os.path.exists(p):
                 try:
                     os.remove(p)
@@ -141,7 +168,8 @@ class WhatsAppAutoEngine:
 
     def _build_client(self) -> Any:
         os.makedirs(database.DATA_DIR, exist_ok=True)
-        client = NewClient(WA_SESSION_DB)
+        # Unique uuid per slot guarantees Go's whatsmeow client registry keeps all 4 supervisors isolated
+        client = NewClient(self.db_path, uuid=f"manfath_sup_{self.slot}")
 
         @client.qr
         def on_qr(_cli: Any, data_qr: bytes) -> None:
@@ -205,12 +233,11 @@ class WhatsAppAutoEngine:
 
         with self._lock:
             if not force_fresh and self.status == "connected" and self._client is not None:
-                return {"success": True, "status": "connected", "message": "الواتساب متصل بالفعل"}
+                return {"success": True, "slot": self.slot, "status": "connected", "message": "الواتساب متصل بالفعل"}
 
             if not force_fresh and self._thread is not None and self._thread.is_alive() and self.status in ("connecting", "qr_ready"):
-                return {"success": True, "status": self.status, "message": "جاري تجهيز رمز QR..."}
+                return {"success": True, "slot": self.slot, "status": self.status, "message": "جاري تجهيز رمز QR..."}
 
-            # Tear down previous client if running
             old_client = self._client
             self._client = None
             self.qr_svg_data_uri = ""
@@ -240,12 +267,12 @@ class WhatsAppAutoEngine:
                     if self.status != "logged_out":
                         self.status = "error"
 
-        t = threading.Thread(target=_runner, name="whatsapp-neonize-thread", daemon=True)
+        t = threading.Thread(target=_runner, name=f"whatsapp-neonize-slot-{self.slot}", daemon=True)
         with self._lock:
             self._thread = t
         t.start()
 
-        return {"success": True, "status": "connecting", "message": "جاري الاتصال بتوليد رمز QR..."}
+        return {"success": True, "slot": self.slot, "status": "connecting", "message": "جاري الاتصال وتوليد رمز QR..."}
 
     def start_phone_pairing(self, raw_phone: str) -> Dict[str, Any]:
         if not NEONIZE_AVAILABLE:
@@ -255,7 +282,6 @@ class WhatsAppAutoEngine:
         if not phone or len(phone) < 10:
             return {"success": False, "detail": "يرجى إدخال رقم الجوال بشكل صحيح (مثال: 05xxxxxxxx)"}
 
-        # Ensure a clean disconnected state before phone pairing
         self.logout_session(delete_files=True)
         time.sleep(0.4)
 
@@ -269,9 +295,6 @@ class WhatsAppAutoEngine:
                     self._client = cli
                     self.status = "connecting"
 
-                # Start connect in inner thread or call PairPhone directly?
-                # In neonize, PairPhone works after connect starts OR starts pairing directly.
-                # Let's run connect() in a sub-thread, wait briefly, then request PairPhone!
                 def _conn_sub():
                     try:
                         cli.connect()
@@ -279,7 +302,7 @@ class WhatsAppAutoEngine:
                         with self._lock:
                             self.last_error = str(ce)
 
-                ct = threading.Thread(target=_conn_sub, name="whatsapp-pair-connect", daemon=True)
+                ct = threading.Thread(target=_conn_sub, name=f"whatsapp-pair-connect-{self.slot}", daemon=True)
                 ct.start()
                 time.sleep(2.5)
                 code = cli.PairPhone(phone=phone, show_push_notification=True)
@@ -294,7 +317,7 @@ class WhatsAppAutoEngine:
                     self.last_error = f"تعذر توليد رمز الربط برقم الجوال: {e}"
                 code_event.set()
 
-        t = threading.Thread(target=_pair_runner, name="whatsapp-pair-phone", daemon=True)
+        t = threading.Thread(target=_pair_runner, name=f"whatsapp-pair-phone-{self.slot}", daemon=True)
         with self._lock:
             self._thread = t
         t.start()
@@ -303,6 +326,7 @@ class WhatsAppAutoEngine:
         if result_holder["code"]:
             return {
                 "success": True,
+                "slot": self.slot,
                 "pair_code": result_holder["code"],
                 "message": "تم توليد رمز الربط بنجاح. أدخله في الواتساب > الأجهزة المرتبطة > الربط برقم الهاتف.",
             }
@@ -337,7 +361,7 @@ class WhatsAppAutoEngine:
             time.sleep(0.3)
             self._delete_session_files()
 
-        return {"success": True, "message": "تم فصل ربط الواتساب بنجاح"}
+        return {"success": True, "slot": self.slot, "message": f"تم فصل ربط واتساب المشرف ({self.slot}) بنجاح"}
 
     def send_single_message(self, raw_phone: str, message_text: str) -> Dict[str, Any]:
         if not NEONIZE_AVAILABLE:
@@ -352,18 +376,19 @@ class WhatsAppAutoEngine:
             is_ready = self.status == "connected" and cli is not None
 
         if not is_ready:
-            return {"success": False, "error": "الواتساب غير متصل. يرجى ربطه أولاً من الإعدادات عبر مسح كود QR."}
+            return {"success": False, "error": f"واتساب هذا المشرف غير متصل. يرجى ربطه أولاً بمسح كود QR."}
 
         try:
             jid = build_jid(phone)
             cli.send_message(jid, message_text)
-            return {"success": True, "phone": phone}
+            return {"success": True, "phone": phone, "slot": self.slot}
         except Exception as e:
             return {"success": False, "error": str(e)}
 
     def get_job_snapshot(self) -> Dict[str, Any]:
         with self._lock:
             return {
+                "slot": self.slot,
                 "active": self.job["active"],
                 "cancel_requested": self.job["cancel_requested"],
                 "job_id": self.job["job_id"],
@@ -383,7 +408,7 @@ class WhatsAppAutoEngine:
         with self._lock:
             if self.job["active"]:
                 self.job["cancel_requested"] = True
-        return {"success": True, "message": "تم طلب إيقاف الإرسال الجماعي"}
+        return {"success": True, "slot": self.slot, "message": "تم طلب إيقاف الإرسال الجماعي"}
 
     def start_bulk_job(self, recipients: List[Dict[str, Any]], delay_min: int = 5, delay_max: int = 8) -> Dict[str, Any]:
         if not NEONIZE_AVAILABLE:
@@ -391,17 +416,18 @@ class WhatsAppAutoEngine:
 
         with self._lock:
             if self.status != "connected" or self._client is None:
-                return {"success": False, "detail": "الواتساب غير متصل حالياً! يرجى ربط الواتساب أولاً بمسح كود QR."}
+                return {"success": False, "detail": "واتساب هذا المشرف غير متصل حالياً! يرجى ربطه أولاً بمسح كود QR."}
             if self.job["active"]:
-                return {"success": False, "detail": "توجد عملية إرسال جماعي قيد التنفيذ حالياً. انتظر اكتمالها أو أوقفها أولاً."}
+                return {"success": False, "detail": "توجد عملية إرسال جماعي قيد التنفيذ حالياً لهذا المشرف. انتظر اكتمالها أو أوقفها أولاً."}
 
             d_min = max(3, min(30, int(delay_min)))
             d_max = max(d_min, min(45, int(delay_max)))
 
             self.job = {
+                "slot": self.slot,
                 "active": True,
                 "cancel_requested": False,
-                "job_id": f"wa-job-{int(time.time())}",
+                "job_id": f"wa-job-s{self.slot}-{int(time.time())}",
                 "started_at": datetime.datetime.now().strftime("%H:%M:%S"),
                 "finished_at": "",
                 "total": len(recipients),
@@ -452,7 +478,6 @@ class WhatsAppAutoEngine:
                             "sent_at": now_t,
                         })
 
-                # Randomized human-like delay before next recipient (interruptible every 0.5s)
                 if idx < len(recipients) - 1:
                     wait_sec = random.uniform(d_min, d_max)
                     waited = 0.0
@@ -469,17 +494,52 @@ class WhatsAppAutoEngine:
                 self.job["finished_at"] = datetime.datetime.now().strftime("%H:%M:%S")
                 self.job["current_name"] = ""
 
-        jt = threading.Thread(target=_worker, name="whatsapp-bulk-sender", daemon=True)
+        jt = threading.Thread(target=_worker, name=f"whatsapp-bulk-sender-slot-{self.slot}", daemon=True)
         with self._lock:
             self._job_thread = jt
         jt.start()
 
         return {
             "success": True,
+            "slot": self.slot,
             "message": f"بدأ الإرسال التلقائي في الخلفية لـ {len(recipients)} عميل بنجاح",
             "job": self.get_job_snapshot(),
         }
 
 
-# Singleton engine instance
-wa_engine = WhatsAppAutoEngine()
+class WhatsAppManager:
+    def __init__(self, num_slots: int = NUM_WA_SLOTS) -> None:
+        self.num_slots = num_slots
+        self.engines: Dict[int, WhatsAppAutoEngine] = {
+            i: WhatsAppAutoEngine(slot=i) for i in range(1, num_slots + 1)
+        }
+
+    def get_slot(self, slot: int = 1) -> WhatsAppAutoEngine:
+        s = int(slot) if slot else 1
+        if s < 1 or s > self.num_slots:
+            s = 1
+        return self.engines[s]
+
+    def get_all_summaries(self) -> Dict[str, Dict[str, Any]]:
+        return {str(i): self.engines[i].get_summary() for i in range(1, self.num_slots + 1)}
+
+    def get_status(self, slot: int = 1) -> Dict[str, Any]:
+        eng = self.get_slot(slot)
+        st = eng.get_status()
+        st["slots"] = self.get_all_summaries()
+        return st
+
+    def auto_start_if_session_exists(self) -> None:
+        def _staggered_boot() -> None:
+            for i in range(1, self.num_slots + 1):
+                eng = self.engines[i]
+                if os.path.exists(eng.db_path) and os.path.getsize(eng.db_path) > 0:
+                    eng.auto_start_if_session_exists()
+                    time.sleep(1.2)
+        t = threading.Thread(target=_staggered_boot, name="whatsapp-staggered-boot", daemon=True)
+        t.start()
+
+
+# Singleton multi-supervisor manager (keeps wa_engine alias for compatibility)
+wa_manager = WhatsAppManager(NUM_WA_SLOTS)
+wa_engine = wa_manager
