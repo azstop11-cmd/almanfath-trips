@@ -58,7 +58,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 
   <!-- Custom Stylesheet -->
-  <link rel="stylesheet" href="/static/styles.css?v=20261007_sync_perfect_v7">
+  <link rel="stylesheet" href="/static/styles.css?v=20261212_v20_ticket_price_card_fix">
 </head>
 <body class="bg-slate-50 text-slate-800 antialiased min-h-screen flex flex-col selection:bg-brand-500 selection:text-white">
 
@@ -824,8 +824,16 @@
                       <select id="map-seat-number" class="w-full py-2 px-2.5 bg-white border border-slate-300 rounded-lg"></select>
                     </div>
                     <div>
-                      <label class="block font-bold text-slate-700 mb-1">اسم الفندق / الغرفة</label>
+                      <label class="block font-bold text-slate-700 mb-1">اسم الفندق</label>
                       <select id="map-hotel-name" class="w-full py-2 px-2.5 bg-white border border-slate-300 rounded-lg"></select>
+                    </div>
+                    <div>
+                      <label class="block font-bold text-slate-700 mb-1">رقم الغرفة</label>
+                      <select id="map-room-number" class="w-full py-2 px-2.5 bg-white border border-slate-300 rounded-lg"></select>
+                    </div>
+                    <div>
+                      <label class="block font-bold text-teal-800 mb-1">المبلغ المتبقي (ريال)</label>
+                      <select id="map-ticket-price" class="w-full py-2 px-2.5 bg-teal-50/50 border border-teal-300 rounded-lg font-bold"></select>
                     </div>
                   </div>
 
@@ -1725,7 +1733,7 @@
       </div>
 
       <!-- CARD CANVAS ELEMENT (IDENTICAL TO SCREENSHOT) -->
-      <div class="p-6 bg-slate-100 flex justify-center">
+      <div class="p-3 sm:p-6 bg-slate-100 flex justify-center">
         <div id="printable-card-element" class="passenger-card">
           
           <!-- Card Header -->
@@ -2001,8 +2009,8 @@
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="block font-bold text-slate-700 mb-1">المبلغ المتبقي (ريال)</label>
-            <input type="number" id="cust-modal-price" placeholder="مثال: 150"
-              class="w-full p-2.5 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-brand-500 focus:bg-white font-bold text-teal-800">
+            <input type="text" inputmode="decimal" dir="ltr" id="cust-modal-price" placeholder="مثال: 150"
+              class="w-full p-2.5 text-sm text-right bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-brand-500 focus:bg-white font-bold text-teal-800">
           </div>
           <div>
             <label class="block font-bold text-slate-700 mb-1">حالة التسجيل</label>
@@ -2461,6 +2469,6 @@
   <div id="toast-container" class="no-print fixed bottom-5 left-5 z-50 space-y-2 pointer-events-none"></div>
 
   <!-- App Script -->
-  <script src="/static/app.js?v=20261207_v19_wa_4_supervisors"></script>
+  <script src="/static/app.js?v=20261212_v20_ticket_price_card_fix"></script>
 </body>
 </html>

@@ -155,7 +155,27 @@ class CustomerCreate(BaseModel):
     notes: Optional[str] = ""
     name_color: Optional[str] = ""
 
+def normalize_ticket_price(val: Optional[Any]) -> str:
+    if val is None:
+        return "0"
+    s = str(val).strip()
+    if not s:
+        return "0"
+    # Convert Eastern Arabic & Persian numerals to Western digits
+    arabic_to_en = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٫،", "01234567890123456789..")
+    s = s.translate(arabic_to_en)
+    # Remove currency labels and extra spaces
+    s = re.sub(r"(ريال|ر\.?\s*س\.?|sar|sr)", "", s, flags=re.IGNORECASE).strip()
+    s = s.replace(",", "").strip()
+    if not s:
+        return "0"
+    # Strip trailing .0 from Excel floats like 150.0
+    if re.fullmatch(r"\d+\.0+", s):
+        s = s.split(".")[0]
+    return s
+
 class CustomerUpdate(BaseModel):
+    trip_id: Optional[int] = None
     full_name: Optional[str] = None
     national_id: Optional[str] = None
     phone: Optional[str] = None
@@ -542,7 +562,7 @@ async def create_customer(cust: CustomerCreate, conn: sqlite3.Connection = Depen
         cust.trip_id, cust_num, card_num, cust.full_name.strip(),
         cust.national_id.strip() if cust.national_id else "",
         cust.phone.strip(), cust.pickup_point.strip(), str(seat),
-        hotel, cust.room_number or "", cust.ticket_price or "0", cust.status or "مسجل",
+        hotel, cust.room_number or "", normalize_ticket_price(cust.ticket_price), cust.status or "مسجل",
         cust.notes or "", trip["hijri_date"], now_str
     ))
     conn.commit()
@@ -561,6 +581,8 @@ async def update_customer(customer_id: int, cust: CustomerUpdate, conn: sqlite3.
     params = []
     for field, val in cust.model_dump(exclude_unset=True).items():
         if val is not None:
+            if field == "ticket_price":
+                val = normalize_ticket_price(val)
             updates.append(f"{field} = ?")
             params.append(val)
 
@@ -1016,8 +1038,8 @@ async def commit_import(req: ImportCommitRequest, conn: sqlite3.Connection = Dep
             status = "مسجل"
 
         notes = format_excel_cell(row.get(col_map.get("notes", ""), ""))
-        ticket_price_raw = format_excel_cell(row.get(col_map.get("ticket_price", ""), "")).translate(EXCEL_ARABIC_DIGITS_MAP)
-        ticket_price = ticket_price_raw if ticket_price_raw else "0"
+        ticket_price_raw = format_excel_cell(row.get(col_map.get("ticket_price", ""), ""))
+        ticket_price = normalize_ticket_price(ticket_price_raw)
 
         total_cust += 1
         trip_prefix = f"TRIP-{trip['id']:02d}"

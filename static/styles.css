@@ -149,7 +149,7 @@ body {
 
 /* ==================== PASSENGER CARD STYLING (PERFECT PRINT & PDF) ==================== */
 .passenger-card {
-  width: 440px !important;
+  width: 100% !important;
   max-width: 440px !important;
   margin: 0 auto !important;
   border-radius: 28px !important;
@@ -458,6 +458,7 @@ body {
   flex-direction: row !important;
   align-items: center !important;
   justify-content: space-between !important;
+  gap: 10px !important;
   width: 100% !important;
 }
 
@@ -466,6 +467,8 @@ body {
   flex-direction: row !important;
   align-items: center !important;
   gap: 10px !important;
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
 }
 
 .card-qr-img {
@@ -487,29 +490,38 @@ body {
 }
 
 .card-footer-price-side {
-  text-align: left !important;
+  text-align: center !important;
   display: flex !important;
   flex-direction: column !important;
-  align-items: flex-end !important;
+  align-items: center !important;
   justify-content: center !important;
+  flex-shrink: 0 !important;
+  min-width: 96px !important;
+  background: #f0fdfa !important;
+  border: 1.5px solid #99f6e4 !important;
+  border-radius: 14px !important;
+  padding: 6px 12px !important;
 }
 
 .card-price-label {
   font-size: 11px !important;
   font-weight: 800 !important;
-  color: #64748b !important;
+  color: #0f766e !important;
   display: block !important;
   margin-bottom: 2px !important;
   line-height: 1.2 !important;
+  white-space: nowrap !important;
 }
 
 .card-price-val {
   font-size: 16px !important;
   font-weight: 900 !important;
-  color: #0f766e !important;
+  color: #134e4a !important;
   display: block !important;
-  font-family: monospace, 'Tajawal', sans-serif !important;
+  font-family: 'Tajawal', monospace, sans-serif !important;
   line-height: 1.2 !important;
+  white-space: nowrap !important;
+  direction: rtl !important;
 }
 
 /* Manifest Official Styling */

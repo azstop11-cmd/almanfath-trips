@@ -1499,7 +1499,7 @@ function renderCustomersTable() {
         </select>
       </td>
       <td class="font-bold text-teal-800 text-xs text-center font-mono">
-        <span class="bg-teal-50 border border-teal-200 px-2 py-1 rounded-lg">${c.ticket_price || '0'} ريال</span>
+        <span class="bg-teal-50 border border-teal-200 px-2 py-1 rounded-lg">${formatTicketPriceDisplay(c.ticket_price)}</span>
       </td>
       <td class="text-center">
         <div class="inline-flex items-center gap-1.5">
@@ -1587,6 +1587,25 @@ function syncSeatFromInput(inputId, selectId) {
   }
 }
 
+function normalizeTicketPrice(rawVal) {
+  if (rawVal === null || rawVal === undefined) return '0';
+  let s = String(rawVal).trim();
+  if (!s) return '0';
+  // Convert Eastern Arabic (٠-٩) and Persian (۰-۹) digits to Western digits
+  s = s.replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x0660))
+       .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x06F0))
+       .replace(/[٫،]/g, '.');
+  // Strip currency words and thousands commas
+  s = s.replace(/(ريال|ر\.?\s*س\.?|sar|sr)/gi, '').replace(/,/g, '').trim();
+  if (!s) return '0';
+  if (/^\d+\.0+$/.test(s)) s = s.split('.')[0];
+  return s;
+}
+
+function formatTicketPriceDisplay(rawVal) {
+  return `${normalizeTicketPrice(rawVal)} ريال`;
+}
+
 function openAddCustomerModal() {
   document.getElementById('cust-modal-id').value = '';
   document.getElementById('cust-modal-title').innerHTML = '<i class="fa-solid fa-user-plus"></i> تسجيل عميل جديد';
@@ -1624,7 +1643,7 @@ function openEditCustomerModal(id) {
   document.getElementById('cust-modal-seat').value = cust.seat_number || '';
   document.getElementById('cust-modal-hotel').value = cust.hotel_name || '';
   document.getElementById('cust-modal-room').value = cust.room_number || '';
-  if (document.getElementById('cust-modal-price')) document.getElementById('cust-modal-price').value = cust.ticket_price || '0';
+  if (document.getElementById('cust-modal-price')) document.getElementById('cust-modal-price').value = normalizeTicketPrice(cust.ticket_price);
   document.getElementById('cust-modal-status').value = cust.status;
   document.getElementById('cust-modal-notes').value = cust.notes || '';
 
@@ -1649,7 +1668,7 @@ async function handleCustomerSubmit(e) {
     seat_number: document.getElementById('cust-modal-seat').value.trim(),
     hotel_name: document.getElementById('cust-modal-hotel').value.trim(),
     room_number: document.getElementById('cust-modal-room').value.trim(),
-    ticket_price: (document.getElementById('cust-modal-price')?.value || '0').trim(),
+    ticket_price: normalizeTicketPrice(document.getElementById('cust-modal-price')?.value),
     status: document.getElementById('cust-modal-status').value,
     notes: document.getElementById('cust-modal-notes').value.trim()
   };
@@ -1678,6 +1697,18 @@ async function handleCustomerSubmit(e) {
     await loadCustomers();
     await loadTrips();
     filterCustomers();
+    if (state.currentView === 'bus-supervisor') filterBusSupervisor();
+    if (state.currentView === 'bulk-cards') renderBulkCards();
+    if (state.currentView === 'dashboard') renderDashboard();
+    if (state.currentView === 'manifest') renderSupervisorManifest(state.activeTripId || (state.trips[0]?.id));
+    if (isEdit && state.selectedCustomerForCard && String(state.selectedCustomerForCard.id) === String(id)) {
+      const updated = state.customers.find(c => String(c.id) === String(id));
+      if (updated) {
+        state.selectedCustomerForCard = updated;
+        const priceEl = document.getElementById('card-ticket-price');
+        if (priceEl) priceEl.textContent = formatTicketPriceDisplay(updated.ticket_price);
+      }
+    }
   } catch (err) {
     showToast(err.message, 'error');
   }
@@ -1721,7 +1752,7 @@ function openCustomerCard(customerId) {
   document.getElementById('card-hotel-name').textContent = cust.hotel_name || cust.trip_hotel || 'فندق أبراج مكة ميلينيوم';
   if (document.getElementById('card-nat-id')) document.getElementById('card-nat-id').textContent = cust.national_id || '-';
   if (document.getElementById('card-phone')) document.getElementById('card-phone').textContent = cust.phone;
-  if (document.getElementById('card-ticket-price')) document.getElementById('card-ticket-price').textContent = `${cust.ticket_price || '0'} ريال`;
+  if (document.getElementById('card-ticket-price')) document.getElementById('card-ticket-price').textContent = formatTicketPriceDisplay(cust.ticket_price);
 
   document.getElementById('customer-card-modal').classList.remove('hidden');
 }
@@ -1751,6 +1782,8 @@ async function downloadSingleCardImage() {
       onclone: (clonedDoc) => {
         const clonedCard = clonedDoc.getElementById('printable-card-element');
         if (clonedCard) {
+          clonedCard.style.width = '440px';
+          clonedCard.style.maxWidth = '440px';
           clonedCard.style.boxShadow = 'none';
           clonedCard.style.margin = '0 auto';
           
@@ -1832,6 +1865,8 @@ async function downloadSingleCardPDF() {
       onclone: (clonedDoc) => {
         const clonedCard = clonedDoc.getElementById('printable-card-element');
         if (clonedCard) {
+          clonedCard.style.width = '440px';
+          clonedCard.style.maxWidth = '440px';
           clonedCard.style.boxShadow = 'none';
           clonedCard.style.margin = '0 auto';
           
@@ -2199,6 +2234,7 @@ function printSingleCard() {
             flex-direction: row !important;
             align-items: center !important;
             justify-content: space-between !important;
+            gap: 10px !important;
             width: 100% !important;
             box-sizing: border-box !important;
           }
@@ -2207,6 +2243,8 @@ function printSingleCard() {
             flex-direction: row !important;
             align-items: center !important;
             gap: 10px !important;
+            min-width: 0 !important;
+            flex: 1 1 auto !important;
           }
           .card-qr-img {
             width: 48px !important;
@@ -2225,27 +2263,36 @@ function printSingleCard() {
             line-height: 1.3 !important;
           }
           .card-footer-price-side {
-            text-align: left !important;
+            text-align: center !important;
             display: flex !important;
             flex-direction: column !important;
-            align-items: flex-end !important;
+            align-items: center !important;
             justify-content: center !important;
+            flex-shrink: 0 !important;
+            min-width: 96px !important;
+            background: #f0fdfa !important;
+            border: 1.5px solid #99f6e4 !important;
+            border-radius: 14px !important;
+            padding: 6px 12px !important;
           }
           .card-price-label {
             font-size: 11px !important;
             font-weight: 800 !important;
-            color: #64748b !important;
+            color: #0f766e !important;
             display: block !important;
             margin-bottom: 2px !important;
             line-height: 1.2 !important;
+            white-space: nowrap !important;
           }
           .card-price-val {
             font-size: 16px !important;
             font-weight: 900 !important;
-            color: #0f766e !important;
+            color: #134e4a !important;
             display: block !important;
-            font-family: monospace, 'Tajawal', sans-serif !important;
+            font-family: 'Tajawal', monospace, sans-serif !important;
             line-height: 1.2 !important;
+            white-space: nowrap !important;
+            direction: rtl !important;
           }
           @page {
             size: A4 portrait;
@@ -2276,7 +2323,7 @@ async function shareCustomerCard() {
   const cust = state.selectedCustomerForCard;
   if (!cust) return;
 
-  const shareText = `بطاقة راكب - المنفذ المثالي لتنظيم الرحلات\nالاسم: ${cust.full_name}\nالرحلة: ${cust.trip_name}\nتاريخ الرحلة: ${cust.trip_hijri_date || cust.registered_at}\nنقطة الصعود: ${cust.pickup_point}\nالمقعد: ${cust.seat_number}\nالغرفة: ${cust.room_number || '-'}\nالفندق: ${cust.hotel_name || '-'}\nالمبلغ المتبقي: ${cust.ticket_price || '0'} ريال`;
+  const shareText = `بطاقة راكب - المنفذ المثالي لتنظيم الرحلات\nالاسم: ${cust.full_name}\nالرحلة: ${cust.trip_name}\nتاريخ الرحلة: ${cust.trip_hijri_date || cust.registered_at}\nنقطة الصعود: ${cust.pickup_point}\nالمقعد: ${cust.seat_number}\nالغرفة: ${cust.room_number || '-'}\nالفندق: ${cust.hotel_name || '-'}\nالمبلغ المتبقي: ${formatTicketPriceDisplay(cust.ticket_price)}`;
 
   if (navigator.share) {
     try {
@@ -2401,7 +2448,7 @@ function renderBulkCards() {
           </div>
           <div class="card-footer-price-side">
             <span class="card-price-label">المبلغ المتبقي</span>
-            <span class="card-price-val">${c.ticket_price || '0'} ريال</span>
+            <span class="card-price-val">${formatTicketPriceDisplay(c.ticket_price)}</span>
           </div>
         </div>
       </div>
@@ -2421,6 +2468,8 @@ async function renderCardElementToCanvas(cardEl, scaleVal = 2.5) {
     onclone: (clonedDoc) => {
       const clonedCard = targetId ? clonedDoc.getElementById(targetId) : null;
       if (clonedCard) {
+        clonedCard.style.width = '440px';
+        clonedCard.style.maxWidth = '440px';
         clonedCard.style.boxShadow = 'none';
         clonedCard.style.margin = '0 auto';
         const badge = clonedCard.querySelector('.card-badge-pill');
@@ -2722,7 +2771,7 @@ function printBulkCards() {
       <head>
         <meta charset="utf-8">
         <title>طباعة بطاقات العملاء</title>
-        <link rel="stylesheet" href="/static/styles.css">
+        <link rel="stylesheet" href="/static/styles.css?v=20261212_v20_ticket_price_card_fix">
         <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;800;900&display=swap" rel="stylesheet">
         <style>
           * { box-sizing: border-box !important; font-family: 'Tajawal', sans-serif !important; }
@@ -3001,7 +3050,7 @@ function printCustomerTable() {
     <html dir="rtl">
       <head>
         <title>طباعة قائمة العملاء</title>
-        <link rel="stylesheet" href="/static/styles.css">
+        <link rel="stylesheet" href="/static/styles.css?v=20261212_v20_ticket_price_card_fix">
         <script src="https://cdn.tailwindcss.com"></script>
         <style>body { padding: 20px; background: white; }</style>
       </head>
@@ -3084,7 +3133,7 @@ async function handleExcelFileUpload(event) {
 }
 
 function populateMappingDropdowns(headers, suggestions) {
-  const fields = ['full_name', 'phone', 'pickup_point', 'national_id', 'seat_number', 'hotel_name'];
+  const fields = ['full_name', 'phone', 'pickup_point', 'national_id', 'seat_number', 'hotel_name', 'room_number', 'ticket_price'];
 
   fields.forEach(f => {
     const sel = document.getElementById(`map-${f.replace('_', '-')}`);
@@ -3131,7 +3180,9 @@ async function commitImportData() {
     pickup_point: document.getElementById('map-pickup-point')?.value || '',
     national_id: document.getElementById('map-national-id')?.value || '',
     seat_number: document.getElementById('map-seat-number')?.value || '',
-    hotel_name: document.getElementById('map-hotel-name')?.value || ''
+    hotel_name: document.getElementById('map-hotel-name')?.value || '',
+    room_number: document.getElementById('map-room-number')?.value || '',
+    ticket_price: document.getElementById('map-ticket-price')?.value || ''
   };
 
   if (!mapping.full_name) {
@@ -3405,10 +3456,14 @@ async function handleQuietDataSync(info) {
 
     // Refresh active screen immediately on device B without requiring manual refresh or icon clicks
     if (!isAnyModalOpen()) {
+      const activeEl = document.activeElement;
+      const isTypingInBusTable = activeEl && activeEl.closest && activeEl.closest('#bus-supervisor-tbody') && ['INPUT', 'SELECT', 'TEXTAREA'].includes(activeEl.tagName);
       if (state.currentView === 'bus-supervisor') {
-        filterBusSupervisor();
+        if (!isTypingInBusTable) filterBusSupervisor();
       } else if (state.currentView === 'customers') {
         filterCustomers();
+      } else if (state.currentView === 'bulk-cards') {
+        renderBulkCards();
       } else if (state.currentView === 'trips') {
         renderTripsGrid();
       } else if (state.currentView === 'dashboard') {
@@ -3682,7 +3737,7 @@ function filterBusSupervisor() {
   const confCount = tripCustomers.filter(c => c.status === 'مؤكد').length;
   const regCount = tripCustomers.filter(c => c.status === 'مسجل').length;
   const noShowCount = tripCustomers.filter(c => c.status === 'عدم الحضور').length;
-  const revenue = tripCustomers.reduce((acc, c) => acc + (parseFloat(c.ticket_price) || 0), 0);
+  const revenue = tripCustomers.reduce((acc, c) => acc + (parseFloat(normalizeTicketPrice(c.ticket_price)) || 0), 0);
 
   if (document.getElementById('bus-stat-total')) document.getElementById('bus-stat-total').textContent = totalCount;
   if (document.getElementById('bus-stat-confirmed')) document.getElementById('bus-stat-confirmed').textContent = confCount;
@@ -3914,10 +3969,13 @@ function renderBusSupervisorTable(list) {
         </select>
       </td>
 
-      <!-- 5. قيمة التذكرة -->
+      <!-- 5. المبلغ المتبقي -->
       <td>
         <div class="flex items-center gap-1">
-          <input type="number" value="${c.ticket_price || '0'}" onchange="updateBusCustomerField(${c.id}, 'ticket_price', this.value)" onblur="updateBusCustomerField(${c.id}, 'ticket_price', this.value)"
+          <input type="text" inputmode="decimal" dir="ltr" value="${normalizeTicketPrice(c.ticket_price)}" data-last-saved="${normalizeTicketPrice(c.ticket_price)}"
+            oninput="onBusPriceInput(${c.id}, this)"
+            onchange="commitBusPriceInput(${c.id}, this)"
+            onblur="commitBusPriceInput(${c.id}, this)"
             class="p-1.5 text-xs text-center font-mono font-bold bg-teal-50/60 border border-teal-200 rounded-lg w-20 focus:bg-white focus:ring-2 focus:ring-teal-500">
           <span class="text-xs font-bold text-slate-500">ريال</span>
         </div>
@@ -3950,11 +4008,49 @@ async function updateBusCustomerSeatSelect(id, newSeat) {
   await updateBusCustomerField(id, 'seat_number', newSeat);
 }
 
-async function updateBusCustomerField(id, field, value) {
+function onBusPriceInput(id, inputEl) {
+  const cust = state.customers.find(c => c.id === id);
+  if (!cust || !inputEl) return;
+  const normalized = normalizeTicketPrice(inputEl.value);
+  cust.ticket_price = normalized;
+
+  // Live-update revenue badge without re-rendering table (preserves focus while typing)
+  const tripId = document.getElementById('bus-trip-select')?.value || state.activeTripId;
+  const tripCustomers = state.customers.filter(c => c.trip_id == tripId);
+  const revenue = tripCustomers.reduce((acc, c) => acc + (parseFloat(normalizeTicketPrice(c.ticket_price)) || 0), 0);
+  const revEl = document.getElementById('bus-stat-revenue');
+  if (revEl) revEl.textContent = `${revenue.toLocaleString()} ريال`;
+
+  // If this customer's card modal is open, refresh it immediately
+  if (state.selectedCustomerForCard && state.selectedCustomerForCard.id === id) {
+    const priceEl = document.getElementById('card-ticket-price');
+    if (priceEl) priceEl.textContent = formatTicketPriceDisplay(normalized);
+  }
+}
+
+async function commitBusPriceInput(id, inputEl) {
+  if (!inputEl) return;
+  const normalized = normalizeTicketPrice(inputEl.value);
+  inputEl.value = normalized;
+  if (inputEl.dataset.lastSaved === normalized) return;
+  inputEl.dataset.lastSaved = normalized;
+  await updateBusCustomerField(id, 'ticket_price', normalized, { skipBusRerender: true });
+}
+
+async function updateBusCustomerField(id, field, value, options = {}) {
   const cust = state.customers.find(c => c.id === id);
   if (!cust) return;
 
-  const payload = { [field]: value };
+  const finalVal = field === 'ticket_price' ? normalizeTicketPrice(value) : value;
+  const prevVal = cust[field];
+  // Optimistically update local state immediately so opening the passenger card never shows stale value
+  cust[field] = finalVal;
+  if (field === 'ticket_price' && state.selectedCustomerForCard && state.selectedCustomerForCard.id === id) {
+    const priceEl = document.getElementById('card-ticket-price');
+    if (priceEl) priceEl.textContent = formatTicketPriceDisplay(finalVal);
+  }
+
+  const payload = { [field]: finalVal };
   try {
     const res = await fetch(`${API_BASE}/customers/${id}`, {
       method: 'PUT',
@@ -3962,15 +4058,26 @@ async function updateBusCustomerField(id, field, value) {
       body: JSON.stringify(payload)
     });
     if (res.ok) {
-      cust[field] = value;
+      cust[field] = finalVal;
       updateStatusCounts();
       showToast('تم تحديث البيانات بنجاح', 'success');
-      filterBusSupervisor();
+      if (!options.skipBusRerender) {
+        filterBusSupervisor();
+      } else {
+        const tripId = document.getElementById('bus-trip-select')?.value || state.activeTripId;
+        const tripCustomers = state.customers.filter(c => c.trip_id == tripId);
+        const revenue = tripCustomers.reduce((acc, c) => acc + (parseFloat(normalizeTicketPrice(c.ticket_price)) || 0), 0);
+        const revEl = document.getElementById('bus-stat-revenue');
+        if (revEl) revEl.textContent = `${revenue.toLocaleString()} ريال`;
+      }
       if (state.currentView === 'customers') renderCustomersTable();
+      if (state.currentView === 'bulk-cards') renderBulkCards();
     } else {
+      cust[field] = prevVal;
       showToast('فشل تحديث البيانات', 'error');
     }
   } catch (err) {
+    cust[field] = prevVal;
     showToast('حدث خطأ في الاتصال', 'error');
   }
 }
@@ -4172,7 +4279,7 @@ function formatCustomerWhatsAppMessage(rawTemplate, cust) {
   msg = msg.replace(/{pickup_point}|{pickup}/g, cust.pickup_point || '');
   msg = msg.replace(/{hotel_name}|{hotel}/g, cust.hotel_name || cust.trip_hotel || '');
   msg = msg.replace(/{room_number}|{room}/g, cust.room_number ? String(cust.room_number) : '-');
-  msg = msg.replace(/{remaining_balance}|{ticket_price}|{price}/g, cust.ticket_price ? String(cust.ticket_price) : '0');
+  msg = msg.replace(/{remaining_balance}|{ticket_price}|{price}/g, normalizeTicketPrice(cust.ticket_price));
   msg = msg.replace(/{hijri_date}|{date}/g, cust.trip_hijri_date || cust.registered_at || '');
   msg = msg.replace(/{phone}/g, cust.phone || '');
   msg = msg.replace(/{national_id}/g, cust.national_id || '');
